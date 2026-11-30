@@ -1,0 +1,44 @@
+package com.analogy.clipdeck.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.analogy.clipdeck.sdk.android.trueskate.TrueSkateThumbnailCache
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ClipPickerSheet(
+    viewModel: ClipDeckViewModel,
+    thumbnails: TrueSkateThumbnailCache,
+) {
+    val target by viewModel.pickerTarget.collectAsStateWithLifecycle()
+    if (target == null) return
+    val clips by viewModel.allClips.collectAsStateWithLifecycle()
+
+    ModalBottomSheet(onDismissRequest = { viewModel.dismissPicker() }) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+            Text("Attach a True Skate clip")
+            LazyColumn {
+                items(clips, key = { it.id }) { clip ->
+                    TrueSkateClipCard(
+                        clip = clip,
+                        thumbnails = thumbnails,
+                        compact = true,
+                        onPlay = { viewModel.attachClip(clip) },
+                        onFavorite = { viewModel.toggleFavorite(clip.id) },
+                    )
+                }
+            }
+        }
+    }
+}

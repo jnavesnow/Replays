@@ -1,193 +1,134 @@
 package com.analogy.clipdeck.ui
 
-import android.media.MediaMetadataRetriever
-import com.analogy.clipdeck.AppContainer
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.analogy.clipdeck.sdk.android.AndroidClipRecorder
-import com.analogy.clipdeck.sdk.core.ClipComment
-import com.analogy.clipdeck.sdk.core.ClipDraft
-import com.analogy.clipdeck.sdk.core.FeedTab
-import com.analogy.clipdeck.sdk.core.PublishOutcome
-import com.analogy.clipdeck.sdk.core.UserIdentity
-import com.analogy.clipdeck.sdk.core.YouTubePrivacy
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.common.api.ApiException
-import kotlinx.coroutines.flow.Flow
+import com.analogy.clipdeck.AppContainer
+import com.analogy.clipdeck.sdk.core.trueskate.AppTab
+import com.analogy.clipdeck.sdk.core.trueskate.ClipFilter
+import com.analogy.clipdeck.sdk.core.trueskate.ExportPreferences
+import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSpeed
+import com.analogy.clipdeck.sdk.core.trueskate.TrueSkateClip
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.io.File
+
+sealed interface PickerTarget {
+    data object Chat : PickerTarget
+    data class Direct(val threadId: String) : PickerTarget
+}
 
 class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
-    val feedState: StateFlow<com.analogy.clipdeck.sdk.core.FeedUiState> = container.feedState.state
-    val identity: StateFlow<UserIdentity> = combine(
-        container.identityProvider.observeIdentity(),
-        container.youtubeLinks.observeLink(),
-    ) { appIdentity, link -> UserIdentity(appIdentity.appIdentity, link) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserIdentity.anonymous())
+    val tab: StateFlow<AppTab> = container.library.tabState.tab
+    val clips = container.library.visibleClips
+    val allClips = container.library.clips
+    val filter = container.library.filter
+    val playback = container.library.playback
+    val export = container.library.export
+    val permissionGranted = container.library.permissionGranted
+    val chat = container.chat.chat
+    val threads = container.chat.threads
 
-    val recordingPath = MutableStateFlow<String?>(null)
-    val trimRange = MutableStateFlow(AndroidClipRecorder.TrimRange(0L, 30_000L))
-    val busy = MutableStateFlow(false)
+    private val _selectedClip = MutableStateFlow<TrueSkateClip?>(null)
+    val selectedClip: StateFlow<TrueSkateClip?> = _selectedClip.asStateFlow()
+
+    private val _pickerTarget = MutableStateFlow<PickerTarget?>(null)
+    val pickerTarget: StateFlow<PickerTarget?> = _pickerTarget.asStateFlow()
+
+    private val _pendingAttachment = MutableStateFlow<TrueSkateClip?>(null)
+    val pendingAttachment: StateFlow<TrueSkateClip?> = _pendingAttachment.asStateFlow()
+
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message.asStateFlow()
 
     init {
-        viewModelScope.launch { container.captureResults.collect { intent -> if (intent != null) beginRecording(intent) } }
-        viewModelScope.launch { container.googleResults.collect { intent -> if (intent != null) completeGoogleLink(intent) } }
-        viewModelScope.launch { container.identityProvider.ensureSignedIn() }
-        viewModelScope.launch { container.feedState.refresh() }
+        refresh()
+        viewModelScope.launch { container.library.clips.collect { clips -> container.chat.bindClips(clips) } }
     }
 
-    fun selectTab(tab: FeedTab) = container.feedState.selectTab(tab)
+    fun selectTab(tab: AppTab) = container.library.tabState.select(tab)
 
-    fun clearMessage() = container.feedState.setMessage(null)
+    fun setFilter(filter: ClipFilter) = container.library.setFilter(filter)
 
     fun refresh() {
-        viewModelScope.launch { container.feedState.refresh() }
-    }
-
-    fun observeComments(clipId: String): Flow<List<ClipComment>> = container.repository.observeComments(clipId)
-
-    fun toggleLike(clipId: String) {
-        val delta = if (likedClips.add(clipId)) 1 else -1
-        viewModelScope.launch { container.repository.like(clipId, delta) }
-    }
-
-    private val likedClips = mutableSetOf<String>()
-
-    fun addComment(clipId: String, text: String) {
-        if (text.isBlank()) return
-        viewModelScope.launch {
-            val current = identity.value.appIdentity
-            container.repository.addComment(clipId, current.uid, current.displayName ?: "You", text.trim())
+        container.library.refresh()
+        _message.value = if (container.library.clips.value.isEmpty()) {
+            "No True Skate clips yet. Record in com.trueaxis.trueskate, then tap Scan."
+        } else {
+            "Found ${container.library.clips.value.size} True Skate clip(s)."
         }
     }
 
-    fun flag(clipId: String) {
-        viewModelScope.launch {
-            val decision = container.repository.flag(clipId, identity.value.appIdentity.uid)
-            container.feedState.setMessage(
-                if (decision.hidden) "Off-topic report accepted. Clip hidden after 3 flags."
-                else "Off-topic report recorded (${decision.flagCount}/3).",
-            )
+    fun toggleFavorite(clipId: String) = container.library.toggleFavorite(clipId)
+
+    fun openPlayer(clip: TrueSkateClip) {
+        _selectedClip.value = clip
+    }
+
+    fun closePlayer() {
+        _selectedClip.value = null
+    }
+
+    fun setSpeed(speed: PlaybackSpeed) = container.library.setSpeed(speed)
+
+    fun setLoop(loop: Boolean) = container.library.setLoop(loop)
+
+    fun setMuted(muted: Boolean) = container.library.setMuted(muted)
+
+    fun setExportPreferences(value: ExportPreferences) = container.library.setExportPreferences(value)
+
+    fun clearThumbnailCache() {
+        container.thumbnails.clear()
+        _message.value = "True Skate thumbnail cache cleared."
+    }
+
+    fun openPicker(target: PickerTarget) {
+        _pickerTarget.value = target
+    }
+
+    fun attachClip(clip: TrueSkateClip) {
+        _pendingAttachment.value = clip
+        _pickerTarget.value = null
+        _message.value = "Attached ${clip.displayName}. Press send to post."
+    }
+
+    fun dismissPicker() {
+        _pickerTarget.value = null
+    }
+
+    fun clearAttachment() {
+        _pendingAttachment.value = null
+    }
+
+    fun sendChat(text: String) {
+        container.chat.sendChat(text, _pendingAttachment.value)
+        _pendingAttachment.value = null
+        _message.value = "Posted to True Skate Crew Chat."
+    }
+
+    fun sendDirect(threadId: String, text: String) {
+        container.chat.sendDirect(threadId, text, _pendingAttachment.value)
+        _pendingAttachment.value = null
+        _message.value = "Message sent."
+    }
+
+    fun clearMessage() {
+        _message.value = null
+    }
+
+    fun shareClip(context: Context, clip: TrueSkateClip) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "video/mp4"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse(clip.uri))
+            putExtra(Intent.EXTRA_SUBJECT, clip.displayName)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
+        context.startActivity(Intent.createChooser(intent, "Share True Skate clip"))
     }
-
-    fun blockCreator(creatorId: String) {
-        container.moderation.blockCreator(creatorId)
-        container.feedState.setMessage("Creator blocked. Their clips are hidden from your feed.")
-    }
-
-    fun unblockCreator(creatorId: String) = container.moderation.unblockCreator(creatorId)
-
-    fun acceptTerms() = container.moderation.acceptTerms()
-
-    fun stopRecording() {
-        viewModelScope.launch {
-            val result = container.recorder.stop()
-            result.onSuccess { file ->
-                recordingPath.value = file.absolutePath
-                trimRange.value = AndroidClipRecorder.TrimRange(0L, durationMillis(file).coerceAtMost(60_000L))
-                container.feedState.setMessage("Recording ready. Trim and publish below.")
-            }.onFailure { error ->
-                container.feedState.setMessage("Recording failed: ${error.message}")
-            }
-        }
-    }
-
-    fun updateTrimStart(startMs: Long) {
-        trimRange.value = trimRange.value.copy(startMs = startMs.coerceAtMost(trimRange.value.endMs - 1_000L).coerceAtLeast(0L))
-    }
-
-    fun updateTrimEnd(endMs: Long) {
-        trimRange.value = trimRange.value.copy(endMs = endMs.coerceAtLeast(trimRange.value.startMs + 1_000L).coerceAtMost(60_000L))
-    }
-
-    fun applyTrim() {
-        val path = recordingPath.value ?: return
-        val source = File(path)
-        val target = File(container.outputDirectory, "trimmed_${System.currentTimeMillis()}.mp4")
-        viewModelScope.launch {
-            val result = container.recorder.trim(source, target, trimRange.value)
-            result.onSuccess { recordingPath.value = it.absolutePath }
-                .onFailure { container.feedState.setMessage("Trim failed: ${it.message}") }
-        }
-    }
-
-    fun publish(title: String, privacy: YouTubePrivacy) {
-        val path = recordingPath.value ?: return
-        viewModelScope.launch {
-            busy.value = true
-            val duration = durationSeconds(File(path))
-            val outcome = container.uploader.publish(
-                com.analogy.clipdeck.sdk.core.ClipPublishRequest(
-                    filePath = path,
-                    title = title.ifBlank { "ClipDeck replay" },
-                    durationSeconds = duration,
-                    privacy = privacy,
-                ),
-            )
-            when (outcome) {
-                is PublishOutcome.Success -> {
-                    val author = identity.value.appIdentity
-                    container.repository.submit(
-                        ClipDraft(
-                            creatorId = author.uid,
-                            creatorName = author.displayName ?: "You",
-                            title = title.ifBlank { "ClipDeck replay" },
-                            videoId = outcome.videoId,
-                            durationSeconds = duration,
-                        ),
-                    )
-                    container.feedState.setMessage("Published as ${privacy.name.lowercase()}: ${outcome.url}")
-                    recordingPath.value = null
-                }
-                is PublishOutcome.Failure -> container.feedState.setMessage(outcome.message)
-            }
-            busy.value = false
-        }
-    }
-
-    fun revokeYouTubeLink() {
-        viewModelScope.launch {
-            container.youtubeLinks.revoke()
-            container.feedState.setMessage("YouTube channel link revoked.")
-        }
-    }
-
-    private suspend fun beginRecording(intent: android.content.Intent) {
-        val file = File(container.outputDirectory, "replay_${System.currentTimeMillis()}.mp4")
-        val result = container.recorder.start(intent, file)
-        result.onFailure { container.feedState.setMessage("Capture could not start: ${it.message}") }
-    }
-
-    private suspend fun completeGoogleLink(intent: android.content.Intent) {
-        try {
-            val account = GoogleSignIn.getSignedInAccountFromIntent(intent).getResult(ApiException::class.java)
-            account.idToken?.let { container.identityProvider.signInWithGoogleToken(it) }
-            container.youtubeLinks.linkAccount(account)
-            container.feedState.setMessage("YouTube channel linked. Uploads default to Unlisted.")
-        } catch (error: Exception) {
-            container.feedState.setMessage("Google sign-in failed: ${error.message}")
-        }
-    }
-
-    private fun durationMillis(file: File): Long = try {
-        val retriever = MediaMetadataRetriever()
-        retriever.setDataSource(file.absolutePath)
-        val value = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        retriever.release()
-        value
-    } catch (error: Exception) {
-        0L
-    }
-
-    private fun durationSeconds(file: File): Int = durationMillis(file).div(1_000L).toInt().coerceIn(1, 180)
-
 }
 
 class ClipDeckViewModelFactory(private val container: AppContainer) : ViewModelProvider.Factory {

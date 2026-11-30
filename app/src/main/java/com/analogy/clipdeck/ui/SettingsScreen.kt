@@ -1,68 +1,87 @@
 package com.analogy.clipdeck.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.analogy.clipdeck.sdk.core.trueskate.PlaybackLogic
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(viewModel: ClipDeckViewModel) {
-    val state by viewModel.feedState.collectAsStateWithLifecycle()
-    val identity by viewModel.identity.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-
-    fun openLink(url: String) {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    }
+    val playback by viewModel.playback.collectAsStateWithLifecycle()
+    val export by viewModel.export.collectAsStateWithLifecycle()
+    val permission by viewModel.permissionGranted.collectAsStateWithLifecycle()
+    val clips by viewModel.allClips.collectAsStateWithLifecycle()
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Settings", style = MaterialTheme.typography.titleLarge)
+        Text("ClipDeck Settings", style = MaterialTheme.typography.titleLarge)
 
-        Text("Legal & Privacy", style = MaterialTheme.typography.titleMedium)
-        Button(onClick = { openLink("https://www.youtube.com/t/terms") }) {
-            Text("YouTube Terms of Service")
-        }
-        Button(onClick = { openLink("https://policies.google.com/privacy") }) {
-            Text("Google Privacy Policy")
-        }
+        Text("True Skate scanning", style = MaterialTheme.typography.titleMedium)
+        Text("Package: com.trueaxis.trueskate")
+        Text("Video access: ${if (permission) "Granted" else "Needed"} · ${clips.size} clip(s) found")
+        Button(onClick = { viewModel.refresh() }) { Text("Scan True Skate folder") }
 
-        Text("Blocked Creators", style = MaterialTheme.typography.titleMedium)
-        if (state.blockedCreators.isEmpty()) {
-            Text("No creators blocked.")
-        } else {
-            state.blockedCreators.forEach { creatorId ->
-                Row {
-                    Text(creatorId, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { viewModel.unblockCreator(creatorId) }) {
-                        Text("Unblock")
-                    }
-                }
+        Text("Default playback", style = MaterialTheme.typography.titleMedium)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Loop clips", modifier = Modifier.weight(1f))
+            Switch(checked = playback.loop, onCheckedChange = { viewModel.setLoop(it) })
+        }
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Muted by default", modifier = Modifier.weight(1f))
+            Switch(checked = playback.muted, onCheckedChange = { viewModel.setMuted(it) })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlaybackLogic.SPEEDS.forEach { speed ->
+                FilterChip(
+                    selected = playback.speed == speed,
+                    onClick = { viewModel.setSpeed(speed) },
+                    label = { Text(speed.label) },
+                )
             }
         }
 
-        Text("YouTube Channel", style = MaterialTheme.typography.titleMedium)
-        Text(if (identity.canUploadToYouTube) "Linked" else "Not linked")
-        Button(
-            onClick = { viewModel.revokeYouTubeLink() },
-            enabled = identity.canUploadToYouTube,
-        ) {
-            Text("Revoke YouTube Link")
+        Text("Thumbnail cache", style = MaterialTheme.typography.titleMedium)
+        Button(onClick = { viewModel.clearThumbnailCache() }) { Text("Clear thumbnail cache") }
+
+        Text("Export preferences", style = MaterialTheme.typography.titleMedium)
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Include spot / trick metadata", modifier = Modifier.weight(1f))
+            Switch(
+                checked = export.includeMetadata,
+                onCheckedChange = { viewModel.setExportPreferences(export.copy(includeMetadata = it)) },
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("MP4", "Original").forEach { format ->
+                FilterChip(
+                    selected = export.format == format,
+                    onClick = { viewModel.setExportPreferences(export.copy(format = format)) },
+                    label = { Text(format) },
+                )
+            }
         }
     }
 }
