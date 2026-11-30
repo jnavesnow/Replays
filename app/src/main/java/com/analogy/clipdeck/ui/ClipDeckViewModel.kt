@@ -11,6 +11,9 @@ import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSpeed
 import com.analogy.clipdeck.sdk.core.youtube.ExportPreferences
 import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeEra
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeEraFilter
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedAudit
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,6 +37,9 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
     val blacklist = container.feed.blacklist
     val sort = container.feed.sort
     val filter = container.feed.filter
+    val era = container.feed.era
+    val eraCutoffDate = container.feed.eraCutoffDate
+    val feedAudit: StateFlow<YouTubeFeedAudit> = container.feed.audit
     val playback = container.feed.playback
     val export = container.feed.export
     val isRefreshing = container.feed.isRefreshing
@@ -66,6 +72,24 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
         container.feed.setSort(value)
         refresh()
         _message.value = "Sorting by ${value.label}."
+    }
+
+    fun setEra(value: YouTubeEra) {
+        container.feed.setEra(value)
+        _message.value = "Showing ${value.label}."
+    }
+
+    fun setEraCutoff(date: String) {
+        if (container.feed.setEraCutoff(date)) {
+            _message.value = "Era cutoff set to ${date.trim()}."
+        } else {
+            _message.value = "Invalid cutoff. Use yyyy-MM-dd."
+        }
+    }
+
+    fun resetEraCutoff() {
+        container.feed.resetEraCutoff()
+        _message.value = "Era cutoff reset to ${YouTubeEraFilter.DEFAULT_CUTOFF_DATE}."
     }
 
     fun refresh() {

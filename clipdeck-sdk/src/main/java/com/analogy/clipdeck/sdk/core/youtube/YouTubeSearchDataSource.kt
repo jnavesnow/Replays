@@ -3,6 +3,7 @@ package com.analogy.clipdeck.sdk.core.youtube
 data class YouTubeSearchPage(
     val clips: List<YouTubeClip> = emptyList(),
     val nextPageToken: String? = null,
+    val audit: YouTubeFetchAudit = YouTubeFetchAudit(),
 )
 
 interface YouTubeSearchDataSource {

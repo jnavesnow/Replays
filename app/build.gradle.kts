@@ -3,6 +3,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val youtubeApiKey = (providers.gradleProperty("YOUTUBE_API_KEY").orNull ?: System.getenv("YOUTUBE_API_KEY") ?: "")
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+val youtubeInnertubeKey = (
+    providers.gradleProperty("YOUTUBE_INNERTUBE_KEY").orNull
+        ?: System.getenv("YOUTUBE_INNERTUBE_KEY")
+        ?: "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
+    )
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "com.analogy.clipdeck"
     compileSdk = 37
@@ -15,6 +26,8 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"$youtubeApiKey\"")
+        buildConfigField("String", "YOUTUBE_INNERTUBE_KEY", "\"$youtubeInnertubeKey\"")
     }
 
     buildTypes {

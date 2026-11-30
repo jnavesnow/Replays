@@ -7,14 +7,20 @@ import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
 import com.analogy.clipdeck.sdk.core.youtube.PublishedTimeParser
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeBlacklist
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeDropCounts
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeEra
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeEraFilter
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedAudit
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilterEngine
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedSorter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubePaginator
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchPage
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeTrueSkateQuery
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeViewCount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -45,6 +51,92 @@ class YouTubeFeedLogicTest {
         )
         val filtered = YouTubeBlacklist.filter(clips, YouTubeBlacklist.DEFAULT_TAGS)
         assertEquals(listOf("new"), filtered.map { it.videoId })
+    }
+
+    @Test
+    fun blacklistUsesWholeWordAndWholeTagMatching() {
+        val clips = listOf(
+            clip("modded", title = "True Skate mod menu"),
+            clip("modern", title = "True Skate modern mode"),
+            clip("mode", title = "True Skate mode select"),
+            clip("camel", channel = "ModMenuChannel"),
+            clip("modernMenu", title = "True Skate modern menu"),
+            clip("loose", title = "xmodmenuy"),
+        )
+        val expected = listOf("modern", "mode", "modernMenu", "loose")
+        assertEquals(expected, YouTubeBlacklist.filter(clips, listOf("mod")).map { it.videoId })
+        assertEquals(expected, YouTubeBlacklist.filter(clips, listOf("mod menu")).map { it.videoId })
+    }
+
+    @Test
+    fun trueSkateQueriesAreExact() {
+        assertEquals(
+            listOf(
+                "True Skate",
+                "True Skate clips",
+                "True Skate realistic",
+                "True Skate edit",
+                "True Skate line",
+                "True Skate montage",
+            ),
+            YouTubeTrueSkateQuery.QUERIES,
+        )
+    }
+
+    @Test
+    fun eraLabelsAndCutoffDefaultsAreExact() {
+        assertEquals(
+            listOf("New Era (Post-App)", "Pre-App Archive", "All-Time"),
+            YouTubeEra.entries.map { it.label },
+        )
+        assertEquals("2025-01-01", YouTubeEraFilter.DEFAULT_CUTOFF_DATE)
+        assertNotNull(YouTubeEraFilter.parseCutoff("2025-01-01"))
+        assertNull(YouTubeEraFilter.parseCutoff("2025-02-30"))
+        assertNull(YouTubeEraFilter.parseCutoff("2025-1-1"))
+    }
+
+    @Test
+    fun eraFilterUsesEditableCutoffAndKeepsUnknownDatesOnlyInAllTime() {
+        val cutoff = YouTubeEraFilter.parseCutoff("2025-01-01")!!
+        val clips = listOf(
+            clip("boundary", published = cutoff),
+            clip("new", published = cutoff + day),
+            clip("old", published = cutoff - day),
+            clip("unknown", published = null),
+        )
+        assertEquals(
+            listOf("boundary", "new"),
+            YouTubeEraFilter.apply(clips, YouTubeEra.NEW_ERA, cutoff).map { it.videoId },
+        )
+        assertEquals(
+            listOf("old"),
+            YouTubeEraFilter.apply(clips, YouTubeEra.PRE_APP, cutoff).map { it.videoId },
+        )
+        assertEquals(
+            listOf("boundary", "new", "old", "unknown"),
+            YouTubeEraFilter.apply(clips, YouTubeEra.ALL_TIME, cutoff).map { it.videoId },
+        )
+    }
+
+    @Test
+    fun feedAuditSummaryAndDetailsAreCopyable() {
+        val audit = YouTubeFeedAudit(
+            fetcherMode = "Innertube Live",
+            parsedCount = 112,
+            rawRendererCount = 112,
+            visiblePostFilter = 48,
+            drops = YouTubeDropCounts(
+                nonTrueSkate = 10,
+                duplicate = 14,
+                blacklist = 20,
+                era = 10,
+                sortWindow = 8,
+                feedFilter = 2,
+            ),
+        )
+        assertEquals("48 clips loaded · 112 fetched · 64 filtered", audit.summary())
+        assertTrue(audit.details().contains("ClipDeckFeedAudit"))
+        assertTrue(audit.details().contains("nextPageToken="))
     }
 
     @Test

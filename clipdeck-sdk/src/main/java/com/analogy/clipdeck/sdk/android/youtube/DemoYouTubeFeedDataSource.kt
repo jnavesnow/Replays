@@ -1,13 +1,36 @@
 package com.analogy.clipdeck.sdk.android.youtube
 
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeFetchAudit
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchDataSource
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchPage
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeTrueSkateQuery
 
 class DemoYouTubeFeedDataSource : YouTubeSearchDataSource {
-    override suspend fun search(query: String): YouTubeSearchPage =
-        YouTubeSearchPage(clips = DEMO.filter { YouTubeTrueSkateQuery.isTrueSkate(it) })
+    override suspend fun search(query: String): YouTubeSearchPage {
+        val kept = DEMO.filter(YouTubeTrueSkateQuery::isTrueSkate)
+        return YouTubeSearchPage(
+            clips = kept,
+            audit = YouTubeFetchAudit(
+                mode = "Demo",
+                query = query,
+                operation = "search",
+                rawRendererCount = DEMO.size,
+                parsedCount = kept.size,
+                duplicateInPageCount = DEMO.size - DEMO.distinctBy { it.videoId }.size,
+            ),
+        )
+    }
+
+    override suspend fun loadMore(query: String, nextPageToken: String): YouTubeSearchPage =
+        YouTubeSearchPage(
+            audit = YouTubeFetchAudit(
+                mode = "Demo",
+                query = query,
+                operation = "loadMore",
+                error = "demo source has no continuation pages",
+            ),
+        )
 
     private companion object {
         val DEMO: List<YouTubeClip> = listOf(
@@ -18,8 +41,7 @@ class DemoYouTubeFeedDataSource : YouTubeSearchDataSource {
             create("kS5KY3exUJk", "Realistic | True Skate montage", "True Skate", "12 years ago", 4_380, "realistic montage, slow motion"),
             create("D1R9trNu8-c", "True Skate: 60 Second Berrics Line", "SkateBro", "8 years ago", 2_920, "line, spot, park"),
             create("CEFX4xk_yIY", "True Skate - Best Tricks 2014-2020", "TrickArchive", "6 years ago", 2_190, "tricks, grind, flip"),
-            create("njuaYMW6kvg", "TRUE SKATE HACK MOD MENU - UNLIMITED TOKENS CLICKBAIT", "SpamChannel", "1 day ago", 1, "hack, mod menu, clickbait, unrelated"),
-        ).distinctBy { it.videoId + it.title }
+        ).distinctBy { it.videoId }
 
         fun create(
             videoId: String,

@@ -77,13 +77,14 @@ enum class YouTubeFeedFilter(val label: String) {
 }
 
 object YouTubeTrueSkateQuery {
-    const val PRIMARY = "True Skate clips"
+    const val PRIMARY = "True Skate"
     val QUERIES = listOf(
         PRIMARY,
+        "True Skate clips",
         "True Skate realistic",
+        "True Skate edit",
         "True Skate line",
-        "True Skate trick",
-        "True Skate park",
+        "True Skate montage",
     )
     val TERMS = listOf(
         "true skate", "trueskate", "true-skate", "skateboard", "skate",
@@ -147,16 +148,24 @@ object YouTubeBlacklist {
     fun suggestedTag(clip: YouTubeClip, blacklist: List<String>): String {
         val candidates = clip.matchedTrueSkateTags + clip.tags + listOf(clip.channel)
         return candidates.firstOrNull { candidate ->
-            candidate.isNotBlank() && blacklist.none { it.equals(candidate, ignoreCase = true) }
+            candidate.isNotBlank() && blacklist.none { entry -> matchesField(candidate, entry.trim()) }
         } ?: clip.channel.ifBlank { clip.title }
     }
 
+    private val tokenPattern = Regex(
+        "[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[0-9]+|[A-Z]+",
+    )
+
+    private fun tokens(value: String): List<String> =
+        tokenPattern.findAll(value).map { it.value.lowercase(Locale.US) }.toList()
+
     private fun matchesField(field: String, needle: String): Boolean {
-        if (needle.contains(Regex("\\s"))) {
-            val compactField = field.lowercase().replace(Regex("[^a-z0-9]"), "")
-            val compactNeedle = needle.lowercase().replace(Regex("[^a-z0-9]"), "")
-            return compactField.contains(compactNeedle)
+        val haystack = tokens(field)
+        val wanted = tokens(needle)
+        if (wanted.isEmpty()) return false
+        return haystack.indices.any { start ->
+            start + wanted.size <= haystack.size &&
+                (0 until wanted.size).all { offset -> haystack[start + offset] == wanted[offset] }
         }
-        return Regex("\\b${Regex.escape(needle)}\\b", RegexOption.IGNORE_CASE).containsMatchIn(field)
     }
 }
