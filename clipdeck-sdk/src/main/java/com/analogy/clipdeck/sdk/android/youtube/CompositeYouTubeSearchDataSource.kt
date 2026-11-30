@@ -13,8 +13,8 @@ class CompositeYouTubeSearchDataSource(
         fallback.search(query)
     }
 
-    override suspend fun loadMore(query: String, continuation: String): YouTubeSearchPage = try {
-        primary.loadMore(query, continuation)
+    override suspend fun loadMore(query: String, nextPageToken: String): YouTubeSearchPage = try {
+        primary.loadMore(query, nextPageToken)
     } catch (error: Exception) {
         YouTubeSearchPage()
     }

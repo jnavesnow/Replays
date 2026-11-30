@@ -2,7 +2,7 @@ package com.analogy.clipdeck.sdk.core.trueskate
 
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 
-data class CrewMessage(
+data class DirectMessage(
     val id: String,
     val author: String,
     val text: String,
@@ -13,5 +13,5 @@ data class CrewMessage(
 data class DirectThread(
     val id: String,
     val peer: String,
-    val messages: List<CrewMessage> = emptyList(),
+    val messages: List<DirectMessage> = emptyList(),
 )

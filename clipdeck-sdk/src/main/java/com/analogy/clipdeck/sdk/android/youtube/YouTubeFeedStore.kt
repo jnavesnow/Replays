@@ -5,13 +5,15 @@ import com.analogy.clipdeck.sdk.core.trueskate.AppTabState
 import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSettings
 import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSpeed
 import com.analogy.clipdeck.sdk.core.youtube.ExportPreferences
-import com.analogy.clipdeck.sdk.core.youtube.PopularWindow
+import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeBlacklist
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilterEngine
-import com.analogy.clipdeck.sdk.core.youtube.YouTubePopularFilter
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedSorter
+import com.analogy.clipdeck.sdk.core.youtube.YouTubePaginator
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchDataSource
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchPage
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeTrueSkateQuery
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,8 +44,8 @@ class YouTubeFeedStore(
     private val _blacklist = MutableStateFlow(readBlacklist())
     val blacklist: StateFlow<List<String>> = _blacklist.asStateFlow()
 
-    private val _window = MutableStateFlow(readWindow())
-    val window: StateFlow<PopularWindow> = _window.asStateFlow()
+    private val _sort = MutableStateFlow(readSort())
+    val sort: StateFlow<FeedSortOption> = _sort.asStateFlow()
 
     private val _filter = MutableStateFlow(YouTubeFeedFilter.ALL)
     val filter: StateFlow<YouTubeFeedFilter> = _filter.asStateFlow()
@@ -60,21 +62,27 @@ class YouTubeFeedStore(
     private val _isLoadingMore = MutableStateFlow(false)
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
 
-    private val _loadedCount = MutableStateFlow(PAGE_SIZE * 2)
+    private val _visibleCount = MutableStateFlow(PAGE_SIZE)
 
-    private val _continuationTokens = MutableStateFlow<List<String?>>(
+    private val _nextPageTokens = MutableStateFlow<List<String?>>(
         List(YouTubeTrueSkateQuery.QUERIES.size) { null },
     )
 
     private val loadMoreMutex = Mutex()
 
     val visibleClips: StateFlow<List<YouTubeClip>> = combine(
-        _clips, _blacklist, _window, _filter, _loadedCount,
-    ) { clips, blacklist, window, filter, loadedCount ->
-        val clean = YouTubeBlacklist.filter(clips, blacklist)
-        val popular = YouTubePopularFilter.apply(clean, window)
-        YouTubeFeedFilterEngine.apply(popular, filter).take(loadedCount)
+        _clips, _blacklist, _sort, _visibleCount,
+    ) { clips, blacklist, sort, visibleCount ->
+        val filtered = filteredClips(clips, blacklist, sort)
+        YouTubeFeedFilterEngine.apply(filtered, _filter.value).take(visibleCount)
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    val isAllCaughtUp: StateFlow<Boolean> = combine(
+        _nextPageTokens, _visibleCount, _clips, _blacklist,
+    ) { tokens, visibleCount, clips, blacklist ->
+        val filtered = filteredClips(clips, blacklist, _sort.value)
+        !YouTubePaginator.hasMore(tokens) && visibleCount >= filtered.size
+    }.stateIn(scope, SharingStarted.Eagerly, false)
 
     val tabState = AppTabState()
 
@@ -84,13 +92,13 @@ class YouTubeFeedStore(
             val pages = YouTubeTrueSkateQuery.QUERIES.map { query ->
                 async { dataSource.search(query) }
             }.awaitAll()
-            _continuationTokens.value = pages.map { it.continuation }
-            val fetched = pages.flatMap { it.clips }
-                .filter(YouTubeTrueSkateQuery::isTrueSkate)
-                .distinctBy { it.videoId }
+            _nextPageTokens.value = pages.map { it.nextPageToken }
+            val fetched = pages.fold(emptyList<YouTubeClip>()) { accumulated, page ->
+                YouTubePaginator.merge(accumulated, page)
+            }.filter(YouTubeTrueSkateQuery::isTrueSkate)
             val favorites = preferences.getStringSet(KEY_FAVORITES, emptySet()).orEmpty()
             _clips.value = fetched.map { clip -> clip.copy(isFavorite = clip.videoId in favorites) }
-            _loadedCount.value = PAGE_SIZE * 2
+            _visibleCount.value = PAGE_SIZE
         } finally {
             _isRefreshing.value = false
         }
@@ -100,31 +108,40 @@ class YouTubeFeedStore(
         if (!loadMoreMutex.tryLock()) return@withContext
         try {
             _isLoadingMore.value = true
-            val tokens = _continuationTokens.value
-            val index = tokens.indexOfFirst { !it.isNullOrBlank() }
-            if (index < 0) {
-                _loadedCount.value += PAGE_SIZE
+            val filtered = filteredClips(_clips.value, _blacklist.value, _sort.value)
+            if (_visibleCount.value < filtered.size) {
+                _visibleCount.value = (_visibleCount.value + PAGE_SIZE).coerceAtMost(filtered.size)
                 return@withContext
             }
+            val tokens = _nextPageTokens.value
+            val index = tokens.indexOfFirst { !it.isNullOrBlank() }
+            if (index < 0) return@withContext
             val token = tokens[index] ?: return@withContext
             val page = dataSource.loadMore(YouTubeTrueSkateQuery.QUERIES[index], token)
-            _continuationTokens.value = tokens.toMutableList().also { it[index] = page.continuation }
+            _nextPageTokens.value = YouTubePaginator.advance(tokens, index, page)
             val existing = _clips.value.map { it.videoId }.toSet()
             val favorites = preferences.getStringSet(KEY_FAVORITES, emptySet()).orEmpty()
             val additions = page.clips
                 .filter { YouTubeTrueSkateQuery.isTrueSkate(it) && it.videoId !in existing }
                 .map { it.copy(isFavorite = it.videoId in favorites) }
-            if (additions.isNotEmpty()) _clips.value = _clips.value + additions
-            _loadedCount.value += PAGE_SIZE
+            if (additions.isNotEmpty()) {
+                _clips.value = YouTubePaginator.merge(
+                    _clips.value,
+                    YouTubeSearchPage(clips = additions),
+                )
+            }
+            val updatedCount = filteredClips(_clips.value, _blacklist.value, _sort.value).size
+            _visibleCount.value = (_visibleCount.value + PAGE_SIZE).coerceAtMost(updatedCount)
         } finally {
             _isLoadingMore.value = false
             loadMoreMutex.unlock()
         }
     }
 
-    fun setWindow(value: PopularWindow) {
-        _window.value = value
-        preferences.edit().putString(KEY_WINDOW, value.name).apply()
+    fun setSort(value: FeedSortOption) {
+        _sort.value = value
+        resetPagination()
+        preferences.edit().putString(KEY_SORT, value.name).apply()
     }
 
     fun setFilter(value: YouTubeFeedFilter) {
@@ -182,14 +199,28 @@ class YouTubeFeedStore(
         scope.cancel()
     }
 
+    private fun resetPagination() {
+        _visibleCount.value = PAGE_SIZE
+        _nextPageTokens.value = List(YouTubeTrueSkateQuery.QUERIES.size) { null }
+    }
+
+    private fun filteredClips(
+        clips: List<YouTubeClip>,
+        blacklist: List<String>,
+        sort: FeedSortOption,
+    ): List<YouTubeClip> = YouTubeFeedSorter.apply(
+        YouTubeBlacklist.filter(clips, blacklist),
+        sort,
+    )
+
     private fun readBlacklist(): List<String> {
         val saved = preferences.getStringSet(KEY_BLACKLIST, null)
         return YouTubeBlacklist.normalize(saved?.toList() ?: YouTubeBlacklist.DEFAULT_TAGS)
     }
 
-    private fun readWindow(): PopularWindow = runCatching {
-        PopularWindow.valueOf(preferences.getString(KEY_WINDOW, PopularWindow.ALLTIME.name) ?: "ALLTIME")
-    }.getOrDefault(PopularWindow.ALLTIME)
+    private fun readSort(): FeedSortOption = runCatching {
+        FeedSortOption.valueOf(preferences.getString(KEY_SORT, FeedSortOption.DEFAULT.name) ?: FeedSortOption.DEFAULT.name)
+    }.getOrDefault(FeedSortOption.DEFAULT)
 
     private fun readPlayback(): PlaybackSettings {
         val speed = runCatching {
@@ -207,9 +238,9 @@ class YouTubeFeedStore(
     )
 
     private companion object {
-        const val PAGE_SIZE = 5
+        const val PAGE_SIZE = 20
         const val KEY_BLACKLIST = "youtube_blacklist"
-        const val KEY_WINDOW = "popular_window"
+        const val KEY_SORT = "feed_sort"
         const val KEY_FAVORITES = "favorite_videos"
         const val KEY_SPEED = "playback_speed"
         const val KEY_LOOP = "playback_loop"

@@ -9,7 +9,7 @@ import com.analogy.clipdeck.AppContainer
 import com.analogy.clipdeck.sdk.core.trueskate.AppTab
 import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSpeed
 import com.analogy.clipdeck.sdk.core.youtube.ExportPreferences
-import com.analogy.clipdeck.sdk.core.youtube.PopularWindow
+import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface PickerTarget {
-    data object Chat : PickerTarget
     data class Direct(val threadId: String) : PickerTarget
 }
 
@@ -33,14 +32,14 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
         .map { clips -> clips.filter { it.isFavorite }.sortedByDescending { it.viewCount } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val blacklist = container.feed.blacklist
-    val window = container.feed.window
+    val sort = container.feed.sort
     val filter = container.feed.filter
     val playback = container.feed.playback
     val export = container.feed.export
     val isRefreshing = container.feed.isRefreshing
     val isLoadingMore = container.feed.isLoadingMore
-    val chat = container.chat.chat
-    val threads = container.chat.threads
+    val isAllCaughtUp = container.feed.isAllCaughtUp
+    val threads = container.messages.threads
 
     private val _selectedClip = MutableStateFlow<YouTubeClip?>(null)
     val selectedClip: StateFlow<YouTubeClip?> = _selectedClip.asStateFlow()
@@ -56,16 +55,17 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
         refresh()
-        viewModelScope.launch { container.feed.allClips.collect { clips -> container.chat.bindClips(clips) } }
+        viewModelScope.launch { container.feed.allClips.collect { clips -> container.messages.bindClips(clips) } }
     }
 
     fun selectTab(tab: AppTab) = container.feed.tabState.select(tab)
 
     fun setFilter(filter: YouTubeFeedFilter) = container.feed.setFilter(filter)
 
-    fun setWindow(value: PopularWindow) {
-        container.feed.setWindow(value)
-        _message.value = "Showing most popular True Skate clips from ${value.label.lowercase()}."
+    fun setSort(value: FeedSortOption) {
+        container.feed.setSort(value)
+        refresh()
+        _message.value = "Sorting by ${value.label}."
     }
 
     fun refresh() {
@@ -82,16 +82,19 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
 
     fun addBlacklistTag(tag: String) {
         container.feed.addBlacklistTag(tag)
+        refresh()
         _message.value = "Blacklisted '$tag'."
     }
 
     fun removeBlacklistTag(tag: String) {
         container.feed.removeBlacklistTag(tag)
+        refresh()
         _message.value = "Removed '$tag' from blacklist."
     }
 
     fun resetBlacklist() {
         container.feed.resetBlacklist()
+        refresh()
         _message.value = "Restored default blacklist tags."
     }
 
@@ -136,14 +139,8 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
         _pendingAttachment.value = null
     }
 
-    fun sendChat(text: String) {
-        container.chat.sendChat(text, _pendingAttachment.value)
-        _pendingAttachment.value = null
-        _message.value = "Posted to True Skate Crew Chat."
-    }
-
     fun sendDirect(threadId: String, text: String) {
-        container.chat.sendDirect(threadId, text, _pendingAttachment.value)
+        container.messages.sendDirect(threadId, text, _pendingAttachment.value)
         _pendingAttachment.value = null
         _message.value = "Message sent."
     }

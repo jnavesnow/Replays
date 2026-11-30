@@ -16,13 +16,18 @@ import java.net.URL
 
 class YouTubeInnertubeDataSource : YouTubeSearchDataSource {
     override suspend fun search(query: String): YouTubeSearchPage = withContext(Dispatchers.IO) {
-        val request = clientContext().put("searchQuery", query).put("safeSearch", "MODERATE")
+        val request = clientContext()
+            .put("searchQuery", query)
+            .put("safeSearch", "MODERATE")
+            .put("maxResults", 20)
         parse(postJson(request), query)
     }
 
-    override suspend fun loadMore(query: String, continuation: String): YouTubeSearchPage =
+    override suspend fun loadMore(query: String, nextPageToken: String): YouTubeSearchPage =
         withContext(Dispatchers.IO) {
-            val request = clientContext().put("continuation", continuation)
+            val request = clientContext()
+                .put("continuation", nextPageToken)
+                .put("maxResults", 20)
             parse(postJson(request), query)
         }
 
@@ -45,7 +50,7 @@ class YouTubeInnertubeDataSource : YouTubeSearchDataSource {
         collectClips(root, query, clips)
         return YouTubeSearchPage(
             clips = clips.distinctBy { it.videoId },
-            continuation = findContinuation(root),
+            nextPageToken = findNextPageToken(root),
         )
     }
 
@@ -66,10 +71,10 @@ class YouTubeInnertubeDataSource : YouTubeSearchDataSource {
         }
     }
 
-    private fun findContinuation(node: Any?): String? {
+    private fun findNextPageToken(node: Any?): String? {
         when (node) {
             is JSONArray -> {
-                for (i in 0 until node.length()) findContinuation(node.opt(i))?.let { return it }
+                for (i in 0 until node.length()) findNextPageToken(node.opt(i))?.let { return it }
             }
             is JSONObject -> {
                 val renderer = node.optJSONObject("continuationItemRenderer")
@@ -82,7 +87,7 @@ class YouTubeInnertubeDataSource : YouTubeSearchDataSource {
                     if (token.isNotBlank()) return token
                 }
                 val keys = node.keys()
-                while (keys.hasNext()) findContinuation(node.opt(keys.next()))?.let { return it }
+                while (keys.hasNext()) findNextPageToken(node.opt(keys.next()))?.let { return it }
             }
         }
         return null

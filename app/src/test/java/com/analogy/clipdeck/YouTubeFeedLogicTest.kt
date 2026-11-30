@@ -1,13 +1,17 @@
 package com.analogy.clipdeck
 
+import com.analogy.clipdeck.sdk.core.trueskate.AppDestination
 import com.analogy.clipdeck.sdk.core.trueskate.AppTab
-import com.analogy.clipdeck.sdk.core.youtube.PopularWindow
+import com.analogy.clipdeck.sdk.core.trueskate.destination
+import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
 import com.analogy.clipdeck.sdk.core.youtube.PublishedTimeParser
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeBlacklist
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilterEngine
-import com.analogy.clipdeck.sdk.core.youtube.YouTubePopularFilter
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedSorter
+import com.analogy.clipdeck.sdk.core.youtube.YouTubePaginator
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchPage
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeViewCount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -44,43 +48,75 @@ class YouTubeFeedLogicTest {
     }
 
     @Test
-    fun popularWindowLabelsAreExact() {
+    fun multiPageTokensAccumulateAndDeduplicateByVideoId() {
+        val first = YouTubeSearchPage(
+            clips = listOf(clip("a"), clip("b")),
+            nextPageToken = "token-2",
+        )
+        val second = YouTubeSearchPage(
+            clips = listOf(clip("b"), clip("c")),
+            nextPageToken = null,
+        )
+        var accumulated = YouTubePaginator.merge(emptyList(), first)
+        var tokens = YouTubePaginator.advance(List(3) { null }, 0, first)
+        assertTrue(YouTubePaginator.hasMore(tokens))
+
+        accumulated = YouTubePaginator.merge(accumulated, second)
+        tokens = YouTubePaginator.advance(tokens, 0, second)
+
+        assertEquals(listOf("a", "b", "c"), accumulated.map { it.videoId })
+        assertFalse(YouTubePaginator.hasMore(tokens))
+    }
+
+    @Test
+    fun sortLabelsAndTimeframesAreExact() {
         assertEquals(
-            listOf("Day", "Week", "Month", "Year", "Alltime"),
-            PopularWindow.entries.map { it.label },
+            listOf("All time", "Most Recent", "Day", "Week", "Month", "Oldest"),
+            FeedSortOption.entries.map { it.label },
+        )
+        assertEquals(FeedSortOption.MOST_RECENT, FeedSortOption.DEFAULT)
+    }
+
+    @Test
+    fun mostRecentAndOldestSortByPublishedDate() {
+        val clips = listOf(
+            clip("old", published = now - 10 * day),
+            clip("new", published = now - day / 2),
+            clip("unknown", published = null),
+        )
+        assertEquals(
+            listOf("new", "old", "unknown"),
+            YouTubeFeedSorter.apply(clips, FeedSortOption.ALL_TIME, now).map { it.videoId },
+        )
+        assertEquals(
+            listOf("new", "old", "unknown"),
+            YouTubeFeedSorter.apply(clips, FeedSortOption.MOST_RECENT, now).map { it.videoId },
+        )
+        assertEquals(
+            listOf("old", "new", "unknown"),
+            YouTubeFeedSorter.apply(clips, FeedSortOption.OLDEST, now).map { it.videoId },
         )
     }
 
     @Test
-    fun dayWindowKeepsOnlyRecentClipsSortedByViews() {
+    fun dayWeekAndMonthFilterByTimeframe() {
         val clips = listOf(
-            clip("older", published = now - 2 * day, views = 99_000L),
-            clip("recent", published = now - day / 2, views = 4_000L),
-            clip("top", published = now - 2 * 3_600_000L, views = 250_000L),
+            clip("today", published = now - 3_600_000L),
+            clip("two-days", published = now - 2 * day),
+            clip("old", published = now - 40 * day),
         )
-        val result = YouTubePopularFilter.apply(clips, PopularWindow.DAY, now)
-        assertEquals(listOf("top", "recent"), result.map { it.videoId })
-    }
-
-    @Test
-    fun yearWindowExcludesOlderClips() {
-        val clips = listOf(
-            clip("recent", published = now - 10 * day, views = 1L),
-            clip("old", published = now - 400 * day, views = 9_999L),
+        assertEquals(
+            listOf("today"),
+            YouTubeFeedSorter.apply(clips, FeedSortOption.DAY, now).map { it.videoId },
         )
-        val result = YouTubePopularFilter.apply(clips, PopularWindow.YEAR, now)
-        assertEquals(listOf("recent"), result.map { it.videoId })
-    }
-
-    @Test
-    fun alltimeIncludesUnknownDatesAndSortsByViews() {
-        val clips = listOf(
-            clip("known", published = now - 10 * day, views = 1_000L),
-            clip("unknown", published = null, views = 9_000L),
+        assertEquals(
+            listOf("today", "two-days"),
+            YouTubeFeedSorter.apply(clips, FeedSortOption.WEEK, now).map { it.videoId },
         )
-        val result = YouTubePopularFilter.apply(clips, PopularWindow.ALLTIME, now)
-        assertEquals(listOf("unknown", "known"), result.map { it.videoId })
-        assertFalse(YouTubePopularFilter.matches(clips[1], PopularWindow.DAY, now))
+        assertEquals(
+            listOf("today", "two-days"),
+            YouTubeFeedSorter.apply(clips, FeedSortOption.MONTH, now).map { it.videoId },
+        )
     }
 
     @Test
@@ -97,17 +133,24 @@ class YouTubeFeedLogicTest {
 
     @Test
     fun publishedTimeParserHandlesRelativeAndAbsoluteDates() {
-        assertEquals(now - 3 * 86_400_000L, PublishedTimeParser.parse("3 days ago", now))
+        assertEquals(now - 3 * day, PublishedTimeParser.parse("3 days ago", now))
         assertEquals(now - 2 * 31_536_000_000L, PublishedTimeParser.parse("Streamed 2 years ago", now))
         assertNull(PublishedTimeParser.parse("", now))
     }
 
     @Test
-    fun homeFiltersAndBottomNavLabelsAreExact() {
+    fun bottomNavLabelsAndChatRoutingAreExact() {
         assertEquals(
-            listOf("All", "Spot / Park", "Line / Trick", "Realistic", "Slow-Mo"),
-            YouTubeFeedFilter.entries.map { it.label },
+            listOf("Home", "Chat", "Star", "Notifications", "Settings"),
+            AppTab.entries.map { it.label },
         )
+        assertEquals(AppDestination.MESSAGES, AppTab.CHAT.destination)
+        assertEquals(1, AppTab.CHAT.ordinal)
+        assertEquals(AppTab.STAR.ordinal + 1, AppTab.NOTIFICATIONS.ordinal)
+    }
+
+    @Test
+    fun homeCategoryEngineStillFiltersClips() {
         val clips = listOf(
             clip("park", title = "True Skate realistic park line"),
             clip("slow", title = "True Skate slow motion flip"),
@@ -118,10 +161,6 @@ class YouTubeFeedLogicTest {
         assertEquals(2, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.LINE_TRICK).size)
         assertEquals(1, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.REALISTIC).size)
         assertEquals(1, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.SLOW_MO).size)
-        assertEquals(
-            listOf("Home", "Chat", "Favorites", "Messages", "Settings"),
-            AppTab.entries.map { it.label },
-        )
         assertTrue(clips.isNotEmpty())
     }
 

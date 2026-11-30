@@ -14,8 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.analogy.clipdeck.AppContainer
@@ -67,17 +69,21 @@ fun ClipDeckApp(container: AppContainer) {
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
-                                    Icon(
-                                        imageVector = tabIcon(item),
-                                        contentDescription = item.label,
-                                        tint = color,
-                                        modifier = Modifier.size(22.dp),
-                                    )
+                                    Box {
+                                        Icon(
+                                            imageVector = tabIcon(item, selected),
+                                            contentDescription = item.label,
+                                            tint = color,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
                                     Text(
                                         item.label,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = color,
                                         maxLines = 1,
+                                        softWrap = false,
+                                        fontSize = 10.sp,
                                         modifier = Modifier.padding(top = 2.dp),
                                     )
                                 }
@@ -89,9 +95,9 @@ fun ClipDeckApp(container: AppContainer) {
                 Box(modifier = Modifier.fillMaxSize().padding(padding)) {
                     when (tab) {
                         AppTab.HOME -> HomeScreen(viewModel, container.thumbnails)
-                        AppTab.CHAT -> ChatScreen(viewModel, container.thumbnails)
-                        AppTab.FAVORITES -> HomeScreen(viewModel, container.thumbnails, favoritesOnly = true)
-                        AppTab.MESSAGES -> MessagesScreen(viewModel, container.thumbnails)
+                        AppTab.CHAT -> MessagesScreen(viewModel, container.thumbnails)
+                        AppTab.STAR -> HomeScreen(viewModel, container.thumbnails, favoritesOnly = true)
+                        AppTab.NOTIFICATIONS -> NotificationsScreen(viewModel, container.thumbnails)
                         AppTab.SETTINGS -> SettingsScreen(viewModel)
                     }
                     ClipPickerSheet(viewModel, container.thumbnails)
@@ -104,10 +110,10 @@ fun ClipDeckApp(container: AppContainer) {
     }
 }
 
-private fun tabIcon(tab: AppTab) = when (tab) {
+private fun tabIcon(tab: AppTab, selected: Boolean) = when (tab) {
     AppTab.HOME -> Icons.Rounded.Home
     AppTab.CHAT -> Icons.AutoMirrored.Rounded.Chat
-    AppTab.FAVORITES -> Icons.Rounded.Star
-    AppTab.MESSAGES -> Icons.Rounded.Email
+    AppTab.STAR -> Icons.Rounded.Star
+    AppTab.NOTIFICATIONS -> if (selected) Icons.Rounded.Notifications else Icons.Outlined.Notifications
     AppTab.SETTINGS -> Icons.Rounded.Settings
 }
