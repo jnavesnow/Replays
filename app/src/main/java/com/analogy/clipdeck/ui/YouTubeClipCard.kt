@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,6 +14,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -25,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.analogy.clipdeck.sdk.android.youtube.YouTubeThumbnailCache
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeTagExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,11 +37,13 @@ fun YouTubeClipCard(
     thumbnails: YouTubeThumbnailCache,
     onPlay: () -> Unit,
     onFavorite: () -> Unit,
+    onBlockTag: (String) -> Unit = {},
     compact: Boolean = false,
 ) {
     val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, clip.videoId) {
         value = withContext(Dispatchers.IO) { thumbnails.get(clip) }
     }
+    val tags = YouTubeTagExtractor.displayTags(clip)
 
     Card(
         modifier = Modifier
@@ -110,6 +115,26 @@ fun YouTubeClipCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (!compact && tags.isNotEmpty()) {
+                    tags.take(8).forEach { tag ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                tag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { onBlockTag(tag) }) {
+                                Text("🚫 Block Tag", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
                 }
                 Text(
                     "★ ${clip.ratingText}  ·  ${clip.viewCountText.ifBlank { "views unknown" }}  ·  " +

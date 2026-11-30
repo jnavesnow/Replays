@@ -10,18 +10,18 @@ data class YouTubeFetchAudit(
     val duplicateInPageCount: Int = 0,
     val tokenPresent: Boolean = false,
     val error: String? = null,
+    val durationMillis: Long = 0,
 )
 
 data class YouTubeDropCounts(
     val nonTrueSkate: Int = 0,
+    val falsePositive: Int = 0,
     val duplicate: Int = 0,
     val blacklist: Int = 0,
-    val era: Int = 0,
     val sortWindow: Int = 0,
-    val feedFilter: Int = 0,
 ) {
     val total: Int
-        get() = nonTrueSkate + duplicate + blacklist + era + sortWindow + feedFilter
+        get() = nonTrueSkate + falsePositive + duplicate + blacklist + sortWindow
 }
 
 data class YouTubeFeedAudit(
@@ -43,6 +43,7 @@ data class YouTubeFeedAudit(
     val tokensTotal: Int = 0,
     val tokenStates: List<String> = emptyList(),
     val errors: List<String> = emptyList(),
+    val durationMillis: Long = 0,
 ) {
     val rawFetched: Int
         get() = if (rawRendererCount > 0) rawRendererCount else parsedCount
@@ -60,14 +61,13 @@ data class YouTubeFeedAudit(
         appendLine("initialPages=$initialPages continuationPages=$pagesFetched/$pageLimit")
         appendLine("rawFetched=$rawFetched parsed=$parsedCount trueSkateKept=$trueSkateKept")
         appendLine(
-            "drops=trueSkate:${drops.nonTrueSkate}, duplicate:${drops.duplicate}, " +
-                "blacklist:${drops.blacklist}, era:${drops.era}, sortWindow:${drops.sortWindow}, " +
-                "feedFilter:${drops.feedFilter}",
+            "drops=trueSkate:${drops.nonTrueSkate}, falsePositive:${drops.falsePositive}, " +
+                "duplicate:${drops.duplicate}, blacklist:${drops.blacklist}, sortWindow:${drops.sortWindow}",
         )
         appendLine(
             "finalVisible=$visiblePostFilter queuedPostFilter=$queuedPostFilter visibleCap=$visibleCap",
         )
-        appendLine("nextPageToken=$tokenStatus")
+        appendLine("nextPageToken=$tokenStatus durationMs=$durationMillis")
         tokenStates.forEach { appendLine("  $it") }
         if (errors.isNotEmpty()) appendLine("errors=${errors.joinToString(" | ")}")
     }

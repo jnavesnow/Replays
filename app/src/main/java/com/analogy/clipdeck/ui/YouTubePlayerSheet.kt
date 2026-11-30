@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +66,7 @@ fun YouTubePlayerScreen(
 ) {
     val clip by viewModel.selectedClip.collectAsStateWithLifecycle()
     val settings by viewModel.playback.collectAsStateWithLifecycle()
+    val playerError by viewModel.playerError.collectAsStateWithLifecycle()
     val allClips by viewModel.allClips.collectAsStateWithLifecycle()
     val selected = clip ?: return
     val context = LocalContext.current
@@ -86,9 +88,13 @@ fun YouTubePlayerScreen(
         player.onSnapshot = { next ->
             Handler(Looper.getMainLooper()).post { snapshot = next }
         }
+        player.onError = { message ->
+            Handler(Looper.getMainLooper()).post { viewModel.setPlayerError(message) }
+        }
     }
 
     LaunchedEffect(player, selected.videoId) {
+        viewModel.clearPlayerError()
         player.load(selected.videoId)
     }
 
@@ -101,6 +107,7 @@ fun YouTubePlayerScreen(
     DisposableEffect(player) {
         onDispose {
             player.onSnapshot = null
+            player.onError = null
             player.release()
         }
     }
@@ -222,6 +229,25 @@ fun YouTubePlayerScreen(
                         color = Color.White.copy(alpha = 0.7f),
                         modifier = Modifier.padding(top = 8.dp),
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { viewModel.openInYouTube(context) }) {
+                            Text("Open in YouTube", color = Color.White, maxLines = 1, softWrap = false)
+                        }
+                        TextButton(onClick = { viewModel.blockSelectedTag() }) {
+                            Text("🚫 Block Tag", color = Color.White, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    if (playerError != null) {
+                        Text(
+                            "Playback error: $playerError. Use Open in YouTube as fallback.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFF8A80),
+                        )
+                    }
                 }
 
                 Box(
@@ -252,6 +278,7 @@ fun YouTubePlayerScreen(
                             compact = true,
                             onPlay = { viewModel.openPlayer(recent) },
                             onFavorite = { viewModel.toggleFavorite(recent.videoId) },
+                            onBlockTag = { viewModel.blockTag(it) },
                         )
                     }
                 }

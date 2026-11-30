@@ -5,6 +5,7 @@ import android.content.Context
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeVideoId
 
 data class YouTubePlayerSnapshot(
     val currentSeconds: Double = 0.0,
@@ -20,25 +21,54 @@ class CompliantYouTubePlayer(context: Context) {
         fun onState(current: Double, duration: Double, playing: Boolean, rate: Double) {
             onSnapshot?.invoke(YouTubePlayerSnapshot(current, duration, playing, rate.toFloat()))
         }
+
+        @JavascriptInterface
+        fun onPlayerError(code: String) {
+            onError?.invoke("YouTube player error $code")
+        }
     }
 
     val view: WebView = WebView(context).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
         settings.loadWithOverviewMode = true
         settings.useWideViewPort = true
-        webViewClient = WebViewClient()
+        webViewClient = object : WebViewClient() {
+            @Suppress("DEPRECATION")
+            override fun onReceivedError(
+                view: WebView?,
+                errorCode: Int,
+                description: String?,
+                failingUrl: String?,
+            ) {
+                onError?.invoke(description?.takeIf { it.isNotBlank() } ?: "WebView error $errorCode")
+            }
+        }
         addJavascriptInterface(bridge, "ClipDeckBridge")
     }
 
     var onSnapshot: ((YouTubePlayerSnapshot) -> Unit)? = null
+    var onError: ((String) -> Unit)? = null
     private var loadedVideoId: String? = null
+    private var released = false
 
     fun load(videoId: String) {
-        if (loadedVideoId == videoId) return
-        loadedVideoId = videoId
-        val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
-        view.loadDataWithBaseURL("https://www.youtube.com", playerHtml(safeId), "text/html", "UTF-8", null)
+        if (released) return
+        val canonical = YouTubeVideoId.extract(videoId)
+        if (canonical == null) {
+            onError?.invoke("Invalid YouTube video ID")
+            return
+        }
+        if (loadedVideoId == canonical) return
+        loadedVideoId = canonical
+        view.loadDataWithBaseURL(
+            "https://www.youtube-nocookie.com",
+            playerHtml(canonical),
+            "text/html",
+            "UTF-8",
+            null,
+        )
     }
 
     fun play() = evaluate("if (window.clipDeckPlay) { window.clipDeckPlay(); }")
@@ -54,12 +84,14 @@ class CompliantYouTubePlayer(context: Context) {
     fun setMuted(muted: Boolean) = evaluate("if (window.clipDeckMute) { window.clipDeckMute($muted); }")
 
     fun release() {
+        if (released) return
         pause()
+        released = true
         view.destroy()
     }
 
     private fun evaluate(script: String) {
-        view.evaluateJavascript(script, null)
+        if (!released) view.evaluateJavascript(script, null)
     }
 
     private fun playerHtml(videoId: String): String = """
@@ -77,14 +109,31 @@ class CompliantYouTubePlayer(context: Context) {
           <div id="player"></div>
           <script>
             var clipDeckPlayer = null;
+            function reportPlayerError(code) {
+              if (window.ClipDeckBridge && ClipDeckBridge.onPlayerError) {
+                ClipDeckBridge.onPlayerError(String(code));
+              }
+            }
             function onYouTubeIframeAPIReady() {
               clipDeckPlayer = new YT.Player('player', {
+                host: 'https://www.youtube-nocookie.com',
                 videoId: '$videoId',
-                playerVars: { 'playsinline': 1, 'rel': 0, 'enablejsapi': 1, 'modestbranding': 1 },
-                events: { onReady: function () { clipDeckPlayer.playVideo(); } }
+                playerVars: {
+                  'autoplay': 1,
+                  'playsinline': 1,
+                  'rel': 0,
+                  'enablejsapi': 1,
+                  'modestbranding': 1,
+                  'origin': 'https://www.youtube-nocookie.com',
+                  'widget_referrer': 'https://www.youtube-nocookie.com'
+                },
+                events: {
+                  onReady: function () { clipDeckPlayer.playVideo(); },
+                  onError: function (event) { reportPlayerError(event && event.data ? event.data : 'unknown'); }
+                }
               });
               setInterval(function () {
-                if (!clipDeckPlayer || !clipDeckPlayer.getCurrentTime || !ClipDeckBridge) { return; }
+                if (!clipDeckPlayer || !clipDeckPlayer.getCurrentTime || !window.ClipDeckBridge) { return; }
                 ClipDeckBridge.onState(
                   clipDeckPlayer.getCurrentTime() || 0,
                   clipDeckPlayer.getDuration() || 0,
@@ -103,7 +152,7 @@ class CompliantYouTubePlayer(context: Context) {
               if (muted) { clipDeckPlayer.mute(); } else { clipDeckPlayer.unMute(); }
             };
           </script>
-          <script src="https://www.youtube.com/iframe_api"></script>
+          <script src="https://www.youtube.com/iframe_api" onerror="reportPlayerError('api-load')"></script>
         </body>
         </html>
     """.trimIndent()

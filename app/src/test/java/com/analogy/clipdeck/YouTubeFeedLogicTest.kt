@@ -5,22 +5,21 @@ import com.analogy.clipdeck.sdk.core.trueskate.AppTab
 import com.analogy.clipdeck.sdk.core.trueskate.destination
 import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
 import com.analogy.clipdeck.sdk.core.youtube.PublishedTimeParser
+import com.analogy.clipdeck.sdk.core.youtube.TrueSkateBlacklistGate
+import com.analogy.clipdeck.sdk.core.youtube.TrueSkateGate
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeBlacklist
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeDropCounts
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEra
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEraFilter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedAudit
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilterEngine
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedSorter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubePaginator
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchPage
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeTagExtractor
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeTrueSkateQuery
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeVideoId
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeViewCount
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -32,7 +31,7 @@ class YouTubeFeedLogicTest {
     @Test
     fun blacklistMatchesTitleChannelDescriptionAndTags() {
         val clips = listOf(
-            clip("title", title = "TRUE SKATE HACK line"),
+            clip("title", title = "True Skate hack line"),
             clip("channel", channel = "ModMenuChannel"),
             clip("description", description = "best clickbait trick"),
             clip("tags", tags = listOf("True Skate", "cheat")),
@@ -46,7 +45,7 @@ class YouTubeFeedLogicTest {
     fun defaultBlacklistDropsClickbaitAndUnrelatedVideos() {
         val clips = listOf(
             clip("new", title = "True Skate realistic line"),
-            clip("spam", title = "True Skate MOD MENU giveaway"),
+            clip("spam", title = "True Skate HACK giveaway"),
             clip("other", title = "Minecraft skate park"),
         )
         val filtered = YouTubeBlacklist.filter(clips, YouTubeBlacklist.DEFAULT_TAGS)
@@ -54,67 +53,63 @@ class YouTubeFeedLogicTest {
     }
 
     @Test
-    fun blacklistUsesWholeWordAndWholeTagMatching() {
+    fun strictPositiveGateRequiresTrueSkateOrHashtag() {
+        assertTrue(TrueSkateGate.accepts(clip("a", title = "True Skate line"), nowMillis = now))
+        assertTrue(TrueSkateGate.accepts(clip("b", title = "#trueskate line"), nowMillis = now))
+        assertFalse(TrueSkateGate.accepts(clip("c", title = "Skate 3 line"), nowMillis = now))
+        assertFalse(TrueSkateGate.accepts(clip("d", title = "true-skate line"), nowMillis = now))
+        assertFalse(TrueSkateGate.accepts(clip("e", title = "Skateboarding clip"), nowMillis = now))
+    }
+
+    @Test
+    fun falsePositiveGateRejectsCompetingGamesAndSpam() {
         val clips = listOf(
-            clip("modded", title = "True Skate mod menu"),
-            clip("modern", title = "True Skate modern mode"),
-            clip("mode", title = "True Skate mode select"),
-            clip("camel", channel = "ModMenuChannel"),
-            clip("modernMenu", title = "True Skate modern menu"),
-            clip("loose", title = "xmodmenuy"),
+            clip("ea", title = "True Skate EA Skate 4 line"),
+            clip("session", title = "True Skate Session skate sim"),
+            clip("skaterxl", title = "True Skate #skaterxl #trueskate line"),
+            clip("touchgrind", title = "True Skate #touchgrind line"),
+            clip("spam", title = "True Skate #trueskate #EA Skate #Session"),
+            clip("mod", title = "True Skate MOD APK line"),
+            clip("clean", title = "True Skate #trueskate realistic line"),
         )
-        val expected = listOf("modern", "mode", "modernMenu", "loose")
-        assertEquals(expected, YouTubeBlacklist.filter(clips, listOf("mod")).map { it.videoId })
-        assertEquals(expected, YouTubeBlacklist.filter(clips, listOf("mod menu")).map { it.videoId })
+        val kept = clips.filter { TrueSkateGate.accepts(it, emptyList(), now) }.map { it.videoId }
+        assertEquals(listOf("clean"), kept)
+    }
+
+    @Test
+    fun multiCompetingTagsAreRejectedEvenWithTrueSkateHashtag() {
+        val clip = clip(
+            "spam",
+            title = "True Skate #trueskate #skaterxl #touchgrind #EA",
+        )
+        assertFalse(TrueSkateGate.accepts(clip, emptyList(), now))
+    }
+
+    @Test
+    fun futureUploadsAreRejected() {
+        assertFalse(TrueSkateGate.accepts(clip("future", published = now + day), emptyList(), now))
+        assertTrue(TrueSkateGate.accepts(clip("past", published = now - day), emptyList(), now))
     }
 
     @Test
     fun trueSkateQueriesAreExact() {
         assertEquals(
-            listOf(
-                "True Skate",
-                "True Skate clips",
-                "True Skate realistic",
-                "True Skate edit",
-                "True Skate line",
-                "True Skate montage",
-            ),
+            listOf("True Skate", "#trueskate"),
             YouTubeTrueSkateQuery.QUERIES,
         )
     }
 
     @Test
-    fun eraLabelsAndCutoffDefaultsAreExact() {
+    fun presetBlacklistIsExact() {
         assertEquals(
-            listOf("New Era (Post-App)", "Pre-App Archive", "All-Time"),
-            YouTubeEra.entries.map { it.label },
-        )
-        assertEquals("2025-01-01", YouTubeEraFilter.DEFAULT_CUTOFF_DATE)
-        assertNotNull(YouTubeEraFilter.parseCutoff("2025-01-01"))
-        assertNull(YouTubeEraFilter.parseCutoff("2025-02-30"))
-        assertNull(YouTubeEraFilter.parseCutoff("2025-1-1"))
-    }
-
-    @Test
-    fun eraFilterUsesEditableCutoffAndKeepsUnknownDatesOnlyInAllTime() {
-        val cutoff = YouTubeEraFilter.parseCutoff("2025-01-01")!!
-        val clips = listOf(
-            clip("boundary", published = cutoff),
-            clip("new", published = cutoff + day),
-            clip("old", published = cutoff - day),
-            clip("unknown", published = null),
-        )
-        assertEquals(
-            listOf("boundary", "new"),
-            YouTubeEraFilter.apply(clips, YouTubeEra.NEW_ERA, cutoff).map { it.videoId },
-        )
-        assertEquals(
-            listOf("old"),
-            YouTubeEraFilter.apply(clips, YouTubeEra.PRE_APP, cutoff).map { it.videoId },
-        )
-        assertEquals(
-            listOf("boundary", "new", "old", "unknown"),
-            YouTubeEraFilter.apply(clips, YouTubeEra.ALL_TIME, cutoff).map { it.videoId },
+            listOf(
+                "ea", "ea skate", "skate.", "skate 1", "skate 2", "skate 3", "skate 4",
+                "session", "sessions", "session skate sim", "sessions skate sim",
+                "skater xl", "skaterxl", "#skaterxl",
+                "touchgrind", "touchgrind skate", "touchgrind skate 2", "touchgrind bmx", "#touchgrind",
+                "fingerboard", "tech deck", "tony hawk", "thps", "mod apk", "hack", "unlimited money",
+            ),
+            TrueSkateBlacklistGate.PRESET_TAGS,
         )
     }
 
@@ -127,15 +122,15 @@ class YouTubeFeedLogicTest {
             visiblePostFilter = 48,
             drops = YouTubeDropCounts(
                 nonTrueSkate = 10,
-                duplicate = 14,
-                blacklist = 20,
-                era = 10,
-                sortWindow = 8,
-                feedFilter = 2,
+                falsePositive = 14,
+                duplicate = 20,
+                blacklist = 14,
+                sortWindow = 6,
             ),
         )
         assertEquals("48 clips loaded · 112 fetched · 64 filtered", audit.summary())
         assertTrue(audit.details().contains("ClipDeckFeedAudit"))
+        assertTrue(audit.details().contains("falsePositive:14"))
         assertTrue(audit.details().contains("nextPageToken="))
     }
 
@@ -242,27 +237,35 @@ class YouTubeFeedLogicTest {
     }
 
     @Test
-    fun homeCategoryEngineStillFiltersClips() {
-        val clips = listOf(
-            clip("park", title = "True Skate realistic park line"),
-            clip("slow", title = "True Skate slow motion flip"),
-            clip("plain", title = "True Skate clip"),
+    fun canonicalVideoIdHandlesYouTubeUrlForms() {
+        assertEquals("njuaYMW6kvg", YouTubeVideoId.extract("https://www.youtube.com/watch?v=njuaYMW6kvg&t=12"))
+        assertEquals("njuaYMW6kvg", YouTubeVideoId.extract("https://youtu.be/njuaYMW6kvg?si=abc"))
+        assertEquals("njuaYMW6kvg", YouTubeVideoId.extract("https://www.youtube.com/shorts/njuaYMW6kvg"))
+        assertEquals("njuaYMW6kvg", YouTubeVideoId.extract("https://www.youtube.com/embed/njuaYMW6kvg"))
+        assertEquals("njuaYMW6kvg", YouTubeVideoId.extract("njuaYMW6kvg"))
+        assertNull(YouTubeVideoId.extract("not a youtube url"))
+    }
+
+    @Test
+    fun tagExtractorSurfacesHashtagsForBlocking() {
+        val clip = clip(
+            "tags",
+            title = "True Skate #trueskate line",
+            description = "Clean line #Line #Grind",
+            tags = listOf("True Skate", "trick"),
         )
-        assertEquals(3, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.ALL).size)
-        assertEquals(1, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.SPOT_OR_PARK).size)
-        assertEquals(2, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.LINE_TRICK).size)
-        assertEquals(1, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.REALISTIC).size)
-        assertEquals(1, YouTubeFeedFilterEngine.apply(clips, YouTubeFeedFilter.SLOW_MO).size)
-        assertTrue(clips.isNotEmpty())
+        assertTrue(YouTubeTagExtractor.hashtags(clip).contains("#line"))
+        assertTrue(YouTubeTagExtractor.displayTags(clip).contains("#grind"))
+        assertEquals("mod apk", TrueSkateGate.suggestedBlockTag(clip("mod", title = "True Skate MOD APK line")))
     }
 
     private fun clip(
         videoId: String,
         title: String = "True Skate $videoId",
-        channel: String = "True Skate",
+        channel: String = "",
         description: String = "",
         tags: List<String> = emptyList(),
-        published: Long? = now - 3_600_000L,
+        published: Long? = null,
         views: Long = 1_000L,
     ) = YouTubeClip(
         videoId = videoId,

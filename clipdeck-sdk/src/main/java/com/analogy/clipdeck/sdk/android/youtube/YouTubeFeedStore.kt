@@ -7,14 +7,12 @@ import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSettings
 import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSpeed
 import com.analogy.clipdeck.sdk.core.youtube.ExportPreferences
 import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
+import com.analogy.clipdeck.sdk.core.youtube.TrueSkateBlacklistGate
+import com.analogy.clipdeck.sdk.core.youtube.TrueSkateGate
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeBlacklist
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeDropCounts
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEra
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEraFilter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedAudit
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilterEngine
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedSorter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFetchAudit
 import com.analogy.clipdeck.sdk.core.youtube.YouTubePaginator
@@ -51,19 +49,6 @@ class YouTubeFeedStore(
     private val _sort = MutableStateFlow(readSort())
     val sort: StateFlow<FeedSortOption> = _sort.asStateFlow()
 
-    private val _filter = MutableStateFlow(YouTubeFeedFilter.ALL)
-    val filter: StateFlow<YouTubeFeedFilter> = _filter.asStateFlow()
-
-    private val _era = MutableStateFlow(readEra())
-    val era: StateFlow<YouTubeEra> = _era.asStateFlow()
-
-    private val _eraCutoffDate = MutableStateFlow(readEraCutoffDate())
-    val eraCutoffDate: StateFlow<String> = _eraCutoffDate.asStateFlow()
-
-    private val _eraCutoffMillis = MutableStateFlow(
-        YouTubeEraFilter.parseCutoff(_eraCutoffDate.value) ?: YouTubeEraFilter.defaultCutoffMillis,
-    )
-
     private val _playback = MutableStateFlow(readPlayback())
     val playback: StateFlow<PlaybackSettings> = _playback.asStateFlow()
 
@@ -91,20 +76,11 @@ class YouTubeFeedStore(
         _clips,
         _blacklist,
         _sort,
-        _era,
-        _eraCutoffMillis,
-    ) { clips, blacklist, sort, era, cutoffMillis ->
-        filteredClips(clips, blacklist, sort, era, cutoffMillis)
-    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
-
-    private val visibleQueue: StateFlow<List<YouTubeClip>> = combine(
-        filteredQueue,
-        _filter,
-    ) { clips, filter -> YouTubeFeedFilterEngine.apply(clips, filter) }
+    ) { clips, blacklist, sort -> filteredClips(clips, blacklist, sort) }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     val visibleClips: StateFlow<List<YouTubeClip>> = combine(
-        visibleQueue,
+        filteredQueue,
         _visibleCount,
     ) { queue, visibleCount -> queue.take(visibleCount) }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -112,7 +88,7 @@ class YouTubeFeedStore(
     val isAllCaughtUp: StateFlow<Boolean> = combine(
         _nextPageTokens,
         _visibleCount,
-        visibleQueue,
+        filteredQueue,
     ) { tokens, visibleCount, queue ->
         !YouTubePaginator.hasMore(tokens) && visibleCount >= queue.size
     }.stateIn(scope, SharingStarted.Eagerly, false)
@@ -133,9 +109,9 @@ class YouTubeFeedStore(
             _nextPageTokens.value = pages.map { it.nextPageToken }
             val favorites = preferences.getStringSet(KEY_FAVORITES, emptySet()).orEmpty()
             _clips.value = YouTubePaginator.mergeByVideoId(emptyList(), fetched)
-                .filter(YouTubeTrueSkateQuery::isTrueSkate)
+                .filter { TrueSkateGate.accepts(it, _blacklist.value) }
                 .map { clip -> clip.copy(isFavorite = clip.videoId in favorites) }
-            _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(visibleQueueSnapshot().size)
+            _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(filteredQueueSnapshot().size)
 
             audit = backfillToTarget(audit, MIN_VISIBLE_CLIPS)
             publishAudit(audit)
@@ -154,7 +130,7 @@ class YouTubeFeedStore(
             publishAudit(audit)
             val target = maxOf(MIN_VISIBLE_CLIPS, _visibleCount.value + PAGE_SIZE)
             audit = backfillToTarget(audit, target)
-            _visibleCount.value = target.coerceAtMost(visibleQueueSnapshot().size)
+            _visibleCount.value = target.coerceAtMost(filteredQueueSnapshot().size)
             publishAudit(audit)
         } finally {
             _isLoadingMore.value = false
@@ -169,55 +145,25 @@ class YouTubeFeedStore(
         publishAudit(_audit.value.copy(operation = "sort"))
     }
 
-    fun setFilter(value: YouTubeFeedFilter) {
-        _filter.value = value
-        _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(visibleQueueSnapshot().size)
-        publishAudit(_audit.value.copy(operation = "filter"))
-    }
-
-    fun setEra(value: YouTubeEra) {
-        _era.value = value
-        resetPagination()
-        preferences.edit().putString(KEY_ERA, value.name).apply()
-        publishAudit(_audit.value.copy(operation = "era"))
-    }
-
-    fun setEraCutoff(date: String): Boolean {
-        val millis = YouTubeEraFilter.parseCutoff(date) ?: return false
-        val normalized = date.trim()
-        _eraCutoffDate.value = normalized
-        _eraCutoffMillis.value = millis
-        resetPagination()
-        preferences.edit().putString(KEY_ERA_CUTOFF, normalized).apply()
-        publishAudit(_audit.value.copy(operation = "era-cutoff"))
-        return true
-    }
-
-    fun resetEraCutoff() {
-        setEraCutoff(YouTubeEraFilter.DEFAULT_CUTOFF_DATE)
-    }
-
     fun addBlacklistTag(tag: String) {
         val next = YouTubeBlacklist.normalize(_blacklist.value + tag)
-        _blacklist.value = next
-        preferences.edit().putStringSet(KEY_BLACKLIST, next.toSet()).apply()
-        _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(visibleQueueSnapshot().size)
+        persistBlacklist(next)
+        _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(filteredQueueSnapshot().size)
         publishAudit(_audit.value.copy(operation = "blacklist"))
     }
 
+    fun blockTag(tag: String) = addBlacklistTag(tag)
+
     fun removeBlacklistTag(tag: String) {
         val next = _blacklist.value.filterNot { it.equals(tag, ignoreCase = true) }
-        _blacklist.value = next
-        preferences.edit().putStringSet(KEY_BLACKLIST, next.toSet()).apply()
-        _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(visibleQueueSnapshot().size)
+        persistBlacklist(next)
+        _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(filteredQueueSnapshot().size)
         publishAudit(_audit.value.copy(operation = "blacklist"))
     }
 
     fun resetBlacklist() {
-        val next = YouTubeBlacklist.DEFAULT_TAGS
-        _blacklist.value = next
-        preferences.edit().putStringSet(KEY_BLACKLIST, next.toSet()).apply()
-        _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(visibleQueueSnapshot().size)
+        persistBlacklist(YouTubeBlacklist.DEFAULT_TAGS)
+        _visibleCount.value = MIN_VISIBLE_CLIPS.coerceAtMost(filteredQueueSnapshot().size)
         publishAudit(_audit.value.copy(operation = "blacklist"))
     }
 
@@ -254,6 +200,19 @@ class YouTubeFeedStore(
         scope.cancel()
     }
 
+    private fun persistBlacklist(tags: List<String>) {
+        _blacklist.value = writeBlacklist(tags)
+    }
+
+    private fun writeBlacklist(tags: List<String>): List<String> {
+        val next = YouTubeBlacklist.normalize(tags)
+        preferences.edit()
+            .putStringSet(KEY_BLACKLIST, next.toSet())
+            .putInt(KEY_BLACKLIST_VERSION, BLACKLIST_VERSION)
+            .apply()
+        return next
+    }
+
     private fun resetPagination() {
         _visibleCount.value = MIN_VISIBLE_CLIPS
         _nextPageTokens.value = List(YouTubeTrueSkateQuery.QUERIES.size) { null }
@@ -263,26 +222,15 @@ class YouTubeFeedStore(
         clips: List<YouTubeClip>,
         blacklist: List<String>,
         sort: FeedSortOption,
-        era: YouTubeEra,
-        cutoffMillis: Long,
     ): List<YouTubeClip> = YouTubeFeedSorter.apply(
-        YouTubeEraFilter.apply(
-            YouTubeBlacklist.filter(clips, blacklist),
-            era,
-            cutoffMillis,
-        ),
+        YouTubeBlacklist.filter(clips, blacklist),
         sort,
     )
 
-    private fun visibleQueueSnapshot(): List<YouTubeClip> = YouTubeFeedFilterEngine.apply(
-        filteredClips(
-            _clips.value,
-            _blacklist.value,
-            _sort.value,
-            _era.value,
-            _eraCutoffMillis.value,
-        ),
-        _filter.value,
+    private fun filteredQueueSnapshot(): List<YouTubeClip> = filteredClips(
+        _clips.value,
+        _blacklist.value,
+        _sort.value,
     )
 
     private fun hasLiveToken(): Boolean = _nextPageTokens.value.any { !it.isNullOrBlank() }
@@ -292,12 +240,15 @@ class YouTubeFeedStore(
         targetVisible: Int,
     ): YouTubeFeedAudit {
         var audit = base
+        var guard = 0
         while (
             audit.pagesFetched < MAX_BACKFILL_PAGES &&
-            visibleQueueSnapshot().size < targetVisible &&
-            hasLiveToken()
+            filteredQueueSnapshot().size < targetVisible &&
+            hasLiveToken() &&
+            guard < MAX_BACKFILL_PAGES * 2
         ) {
             audit = fetchOneContinuationPage(audit)
+            guard++
         }
         return audit
     }
@@ -308,7 +259,8 @@ class YouTubeFeedStore(
         val index = tokens.indexOfFirst { !it.isNullOrBlank() }
         if (index < 0) return audit.withMessage("no continuation tokens available")
         val token = tokens[index] ?: return audit.withMessage("continuation token was null")
-        val query = YouTubeTrueSkateQuery.QUERIES[index]
+        val query = YouTubeTrueSkateQuery.QUERIES.getOrNull(index)
+            ?: return audit.withMessage("no query for continuation token")
 
         val page = try {
             dataSource.loadMore(query, token)
@@ -330,7 +282,7 @@ class YouTubeFeedStore(
 
         val favorites = preferences.getStringSet(KEY_FAVORITES, emptySet()).orEmpty()
         val additions = page.clips
-            .filter { YouTubeTrueSkateQuery.isTrueSkate(it) && it.videoId !in existingIds }
+            .filter { TrueSkateGate.accepts(it, _blacklist.value) && it.videoId !in existingIds }
             .map { it.copy(isFavorite = it.videoId in favorites) }
         if (additions.isNotEmpty()) {
             _clips.value = YouTubePaginator.mergeByVideoId(_clips.value, additions)
@@ -342,11 +294,10 @@ class YouTubeFeedStore(
 
     private data class StoreDropDelta(
         val nonTrueSkate: Int,
+        val falsePositive: Int,
         val duplicate: Int,
         val blacklist: Int,
-        val era: Int,
         val sortWindow: Int,
-        val feedFilter: Int,
         val trueSkateKept: Int,
     )
 
@@ -358,19 +309,28 @@ class YouTubeFeedStore(
         val duplicateExisting = incoming.size - notAlreadyStored.size
         val unique = YouTubePaginator.mergeByVideoId(emptyList(), notAlreadyStored)
         val duplicateIncoming = notAlreadyStored.size - unique.size
-        val trueSkate = unique.filter(YouTubeTrueSkateQuery::isTrueSkate)
-        val afterBlacklist = YouTubeBlacklist.filter(trueSkate, _blacklist.value)
-        val afterEra = YouTubeEraFilter.apply(afterBlacklist, _era.value, _eraCutoffMillis.value)
-        val afterSort = YouTubeFeedSorter.apply(afterEra, _sort.value)
-        val afterFilter = YouTubeFeedFilterEngine.apply(afterSort, _filter.value)
+        val positive = unique.filter { TrueSkateGate.containsPositive(TrueSkateGate.metadata(it)) }
+        val nonTrueSkate = unique.size - positive.size
+        val futureUploads = positive.filter { TrueSkateGate.isFutureUpload(it) }
+        val falsePositives = positive.filterNot { it in futureUploads }.filter {
+            TrueSkateBlacklistGate.rejects(TrueSkateGate.metadata(it), emptyList())
+        }
+        val userRejected = positive.filterNot {
+            it in futureUploads || it in falsePositives
+        }.filter {
+            TrueSkateBlacklistGate.rejects(TrueSkateGate.metadata(it), _blacklist.value)
+        }
+        val kept = positive.filterNot {
+            it in futureUploads || it in falsePositives || it in userRejected
+        }
+        val afterSort = YouTubeFeedSorter.apply(kept, _sort.value)
         return StoreDropDelta(
-            nonTrueSkate = unique.size - trueSkate.size,
+            nonTrueSkate = nonTrueSkate,
+            falsePositive = falsePositives.size + futureUploads.size,
             duplicate = duplicateExisting + duplicateIncoming,
-            blacklist = trueSkate.size - afterBlacklist.size,
-            era = afterBlacklist.size - afterEra.size,
-            sortWindow = afterEra.size - afterSort.size,
-            feedFilter = afterSort.size - afterFilter.size,
-            trueSkateKept = trueSkate.size,
+            blacklist = userRejected.size,
+            sortWindow = kept.size - afterSort.size,
+            trueSkateKept = kept.size,
         )
     }
 
@@ -398,16 +358,15 @@ class YouTubeFeedStore(
         trueSkateKept = audit.trueSkateKept + delta.trueSkateKept,
         drops = YouTubeDropCounts(
             nonTrueSkate = audit.drops.nonTrueSkate + delta.nonTrueSkate,
+            falsePositive = audit.drops.falsePositive + delta.falsePositive,
             duplicate = audit.drops.duplicate + delta.duplicate,
             blacklist = audit.drops.blacklist + delta.blacklist,
-            era = audit.drops.era + delta.era,
             sortWindow = audit.drops.sortWindow + delta.sortWindow,
-            feedFilter = audit.drops.feedFilter + delta.feedFilter,
         ),
     )
 
     private fun publishAudit(base: YouTubeFeedAudit) {
-        val queue = visibleQueueSnapshot()
+        val queue = filteredQueueSnapshot()
         val tokens = _nextPageTokens.value
         val next = base.copy(
             visiblePostFilter = queue.take(_visibleCount.value).size,
@@ -431,6 +390,10 @@ class YouTubeFeedStore(
         copy(errors = if (message.isBlank()) errors else errors + message)
 
     private fun readBlacklist(): List<String> {
+        val version = preferences.getInt(KEY_BLACKLIST_VERSION, 0)
+        if (version != BLACKLIST_VERSION) {
+            return writeBlacklist(YouTubeBlacklist.DEFAULT_TAGS)
+        }
         val saved = preferences.getStringSet(KEY_BLACKLIST, null)
         return YouTubeBlacklist.normalize(saved?.toList() ?: YouTubeBlacklist.DEFAULT_TAGS)
     }
@@ -438,19 +401,6 @@ class YouTubeFeedStore(
     private fun readSort(): FeedSortOption = runCatching {
         FeedSortOption.valueOf(preferences.getString(KEY_SORT, FeedSortOption.DEFAULT.name) ?: FeedSortOption.DEFAULT.name)
     }.getOrDefault(FeedSortOption.DEFAULT)
-
-    private fun readEra(): YouTubeEra = runCatching {
-        YouTubeEra.valueOf(preferences.getString(KEY_ERA, YouTubeEra.ALL_TIME.name) ?: YouTubeEra.ALL_TIME.name)
-    }.getOrDefault(YouTubeEra.ALL_TIME)
-
-    private fun readEraCutoffDate(): String {
-        val saved = preferences.getString(KEY_ERA_CUTOFF, null)
-        return if (saved != null && YouTubeEraFilter.parseCutoff(saved) != null) {
-            saved.trim()
-        } else {
-            YouTubeEraFilter.DEFAULT_CUTOFF_DATE
-        }
-    }
 
     private fun readPlayback(): PlaybackSettings {
         val speed = runCatching {
@@ -473,9 +423,9 @@ class YouTubeFeedStore(
         const val MAX_BACKFILL_PAGES = 4
         const val TAG = "ClipDeckFeedAudit"
         const val KEY_BLACKLIST = "youtube_blacklist"
+        const val KEY_BLACKLIST_VERSION = "youtube_blacklist_version"
+        const val BLACKLIST_VERSION = 2
         const val KEY_SORT = "feed_sort"
-        const val KEY_ERA = "youtube_era"
-        const val KEY_ERA_CUTOFF = "youtube_era_cutoff_date"
         const val KEY_FAVORITES = "favorite_videos"
         const val KEY_SPEED = "playback_speed"
         const val KEY_LOOP = "playback_loop"

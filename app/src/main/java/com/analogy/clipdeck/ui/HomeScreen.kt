@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -46,8 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.analogy.clipdeck.sdk.android.youtube.YouTubeThumbnailCache
+import com.analogy.clipdeck.sdk.core.trueskate.AppTab
 import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEra
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedAudit
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,8 +58,7 @@ fun HomeScreen(
     val clips by (if (favoritesOnly) viewModel.favorites else viewModel.clips)
         .collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
-    val era by viewModel.era.collectAsStateWithLifecycle()
-    val cutoffDate by viewModel.eraCutoffDate.collectAsStateWithLifecycle()
+    val blacklist by viewModel.blacklist.collectAsStateWithLifecycle()
     val audit by viewModel.feedAudit.collectAsStateWithLifecycle()
     val refreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val loadingMore by viewModel.isLoadingMore.collectAsStateWithLifecycle()
@@ -89,7 +86,7 @@ fun HomeScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text(
-            if (favoritesOnly) "Star" else "True Skate Sandbox",
+            if (favoritesOnly) "Star" else "True Skate",
             style = MaterialTheme.typography.titleLarge,
             maxLines = 1,
             modifier = Modifier.padding(12.dp),
@@ -97,44 +94,14 @@ fun HomeScreen(
 
         if (!favoritesOnly) {
             FeedAuditPill(audit)
-
-            Text(
-                "Clip era",
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
-            )
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(YouTubeEra.entries) { item ->
-                    FilterChip(
-                        selected = era == item,
-                        onClick = { viewModel.setEra(item) },
-                        label = { Text(item.label, maxLines = 1, softWrap = false) },
-                    )
-                }
-            }
-            Text(
-                "New Era starts $cutoffDate (UTC); earlier clips are Pre-App.",
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
-        }
-
-        if (favoritesOnly) {
-            Text(
-                "Favorite True Skate clips",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
-            )
-        } else {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Button(onClick = { viewModel.selectTab(AppTab.SETTINGS) }) {
+                    Text("🚫 Tag Blacklist (#${blacklist.size})", maxLines = 1, softWrap = false)
+                }
                 Box(modifier = Modifier.wrapContentSize(Alignment.TopEnd)) {
                     FilterChip(
                         selected = true,
@@ -166,6 +133,14 @@ fun HomeScreen(
             }
         }
 
+        if (favoritesOnly) {
+            Text(
+                "Favorite True Skate clips",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+            )
+        }
+
         if (refreshing && clips.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
@@ -176,7 +151,7 @@ fun HomeScreen(
                     if (favoritesOnly) {
                         "No favorite clips yet. Tap the star on a video to add it."
                     } else {
-                        "No clips for this era, cutoff, or sort. Try another one."
+                        "No True Skate clips loaded yet. Pull to refresh."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -194,6 +169,7 @@ fun HomeScreen(
                         thumbnails = thumbnails,
                         onPlay = { viewModel.openPlayer(clip) },
                         onFavorite = { viewModel.toggleFavorite(clip.videoId) },
+                        onBlockTag = { viewModel.blockTag(it) },
                     )
                 }
                 if (!favoritesOnly && loadingMore && !allCaughtUp) {
@@ -274,16 +250,15 @@ private fun FeedAuditPill(audit: YouTubeFeedAudit) {
                         style = MaterialTheme.typography.labelSmall,
                     )
                     Text(
+                        "dropped by false positives: ${audit.drops.falsePositive}",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Text(
                         "dropped by blacklist: ${audit.drops.blacklist}",
                         style = MaterialTheme.typography.labelSmall,
                     )
-                    Text("dropped by era: ${audit.drops.era}", style = MaterialTheme.typography.labelSmall)
                     Text(
                         "dropped by sort window: ${audit.drops.sortWindow}",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    Text(
-                        "dropped by category: ${audit.drops.feedFilter}",
                         style = MaterialTheme.typography.labelSmall,
                     )
                     Text(

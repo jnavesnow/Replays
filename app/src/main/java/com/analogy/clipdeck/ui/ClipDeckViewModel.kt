@@ -1,7 +1,11 @@
 package com.analogy.clipdeck.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -10,11 +14,10 @@ import com.analogy.clipdeck.sdk.core.trueskate.AppTab
 import com.analogy.clipdeck.sdk.core.trueskate.PlaybackSpeed
 import com.analogy.clipdeck.sdk.core.youtube.ExportPreferences
 import com.analogy.clipdeck.sdk.core.youtube.FeedSortOption
+import com.analogy.clipdeck.sdk.core.youtube.TrueSkateGate
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEra
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEraFilter
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedAudit
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeFeedFilter
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeVideoId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,9 +39,6 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val blacklist = container.feed.blacklist
     val sort = container.feed.sort
-    val filter = container.feed.filter
-    val era = container.feed.era
-    val eraCutoffDate = container.feed.eraCutoffDate
     val feedAudit: StateFlow<YouTubeFeedAudit> = container.feed.audit
     val playback = container.feed.playback
     val export = container.feed.export
@@ -49,6 +49,9 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
 
     private val _selectedClip = MutableStateFlow<YouTubeClip?>(null)
     val selectedClip: StateFlow<YouTubeClip?> = _selectedClip.asStateFlow()
+
+    private val _playerError = MutableStateFlow<String?>(null)
+    val playerError: StateFlow<String?> = _playerError.asStateFlow()
 
     private val _pickerTarget = MutableStateFlow<PickerTarget?>(null)
     val pickerTarget: StateFlow<PickerTarget?> = _pickerTarget.asStateFlow()
@@ -66,30 +69,10 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
 
     fun selectTab(tab: AppTab) = container.feed.tabState.select(tab)
 
-    fun setFilter(filter: YouTubeFeedFilter) = container.feed.setFilter(filter)
-
     fun setSort(value: FeedSortOption) {
         container.feed.setSort(value)
         refresh()
         _message.value = "Sorting by ${value.label}."
-    }
-
-    fun setEra(value: YouTubeEra) {
-        container.feed.setEra(value)
-        _message.value = "Showing ${value.label}."
-    }
-
-    fun setEraCutoff(date: String) {
-        if (container.feed.setEraCutoff(date)) {
-            _message.value = "Era cutoff set to ${date.trim()}."
-        } else {
-            _message.value = "Invalid cutoff. Use yyyy-MM-dd."
-        }
-    }
-
-    fun resetEraCutoff() {
-        container.feed.resetEraCutoff()
-        _message.value = "Era cutoff reset to ${YouTubeEraFilter.DEFAULT_CUTOFF_DATE}."
     }
 
     fun refresh() {
@@ -110,6 +93,8 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
         _message.value = "Blacklisted '$tag'."
     }
 
+    fun blockTag(tag: String) = addBlacklistTag(tag.trim())
+
     fun removeBlacklistTag(tag: String) {
         container.feed.removeBlacklistTag(tag)
         refresh()
@@ -122,14 +107,50 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
         _message.value = "Restored default blacklist tags."
     }
 
+    fun copyUploadTags(context: Context) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboard == null) {
+            _message.value = "Clipboard unavailable."
+            return
+        }
+        val tags = "True Skate #trueskate"
+        clipboard.setPrimaryClip(ClipData.newPlainText("ClipDeckUploadTags", tags))
+        Toast.makeText(context, "Upload tags copied", Toast.LENGTH_SHORT).show()
+        _message.value = "Upload tags copied."
+    }
+
     fun toggleFavorite(videoId: String) = container.feed.toggleFavorite(videoId)
 
     fun openPlayer(clip: YouTubeClip) {
-        _selectedClip.value = clip
+        val videoId = YouTubeVideoId.extract(clip.videoId) ?: clip.videoId
+        _selectedClip.value = if (videoId == clip.videoId) clip else clip.copy(videoId = videoId)
+        _playerError.value = null
     }
 
     fun closePlayer() {
         _selectedClip.value = null
+        _playerError.value = null
+    }
+
+    fun setPlayerError(message: String) {
+        _playerError.value = message
+    }
+
+    fun clearPlayerError() {
+        _playerError.value = null
+    }
+
+    fun openInYouTube(context: Context) {
+        val selected = _selectedClip.value ?: return
+        val videoId = YouTubeVideoId.extract(selected.videoId) ?: return
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$videoId"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    fun blockSelectedTag() {
+        val selected = _selectedClip.value ?: return
+        blockTag(TrueSkateGate.suggestedBlockTag(selected, container.feed.blacklist.value))
     }
 
     fun setSpeed(speed: PlaybackSpeed) = container.feed.setSpeed(speed)
@@ -174,9 +195,10 @@ class ClipDeckViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun shareClip(context: Context, clip: YouTubeClip) {
+        val videoId = YouTubeVideoId.extract(clip.videoId) ?: clip.videoId
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, clip.watchUrl)
+            putExtra(Intent.EXTRA_TEXT, "https://www.youtube.com/watch?v=$videoId")
             putExtra(Intent.EXTRA_SUBJECT, clip.title)
         }
         context.startActivity(Intent.createChooser(intent, "Share True Skate clip"))

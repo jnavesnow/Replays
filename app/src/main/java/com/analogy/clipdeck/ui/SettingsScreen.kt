@@ -22,20 +22,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.analogy.clipdeck.sdk.core.trueskate.PlaybackLogic
-import com.analogy.clipdeck.sdk.core.youtube.YouTubeEraFilter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(viewModel: ClipDeckViewModel) {
+    val context = LocalContext.current
     val blacklist by viewModel.blacklist.collectAsStateWithLifecycle()
-    val cutoffDate by viewModel.eraCutoffDate.collectAsStateWithLifecycle()
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val export by viewModel.export.collectAsStateWithLifecycle()
     var newTag by rememberSaveable { mutableStateOf("") }
-    var cutoffInput by rememberSaveable(cutoffDate) { mutableStateOf(cutoffDate) }
 
     Column(
         modifier = Modifier
@@ -47,7 +46,11 @@ fun SettingsScreen(viewModel: ClipDeckViewModel) {
         Text("ClipDeck Settings", style = MaterialTheme.typography.titleLarge)
 
         Text("YouTube tag blacklist", style = MaterialTheme.typography.titleMedium)
-        Text("Titles, tags, channels, and descriptions matching these terms are hidden instantly.")
+        Text("Tags are matched across titles, hashtags, channel names, descriptions, and metadata.")
+        Text("True Skate #trueskate", style = MaterialTheme.typography.bodySmall)
+        Button(onClick = { viewModel.copyUploadTags(context) }) {
+            Text("📋 Copy Upload Tags")
+        }
         Row(modifier = Modifier.fillMaxWidth()) {
             TextField(
                 value = newTag,
@@ -70,25 +73,6 @@ fun SettingsScreen(viewModel: ClipDeckViewModel) {
             }
         }
         Button(onClick = { viewModel.resetBlacklist() }) { Text("Restore Defaults") }
-
-        Text("App era cutoff", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "New Era (Post-App) starts on this date (UTC); earlier clips appear in Pre-App Archive. Format: yyyy-MM-dd.",
-        )
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextField(
-                value = cutoffInput,
-                onValueChange = { cutoffInput = it },
-                label = { Text("Cutoff date") },
-                singleLine = true,
-                isError = YouTubeEraFilter.parseCutoff(cutoffInput) == null,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { viewModel.setEraCutoff(cutoffInput) }) { Text("Save") }
-        }
-        Button(onClick = { viewModel.resetEraCutoff() }) {
-            Text("Use default (${YouTubeEraFilter.DEFAULT_CUTOFF_DATE})")
-        }
 
         Text("Default playback", style = MaterialTheme.typography.titleMedium)
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -1,5 +1,7 @@
 package com.analogy.clipdeck.sdk.android.youtube
 
+import com.analogy.clipdeck.sdk.core.youtube.TrueSkateGate
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeBlacklist
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeFetchAudit
 import com.analogy.clipdeck.sdk.core.youtube.YouTubeSearchDataSource
@@ -8,7 +10,7 @@ import com.analogy.clipdeck.sdk.core.youtube.YouTubeTrueSkateQuery
 
 class DemoYouTubeFeedDataSource : YouTubeSearchDataSource {
     override suspend fun search(query: String): YouTubeSearchPage {
-        val kept = DEMO.filter(YouTubeTrueSkateQuery::isTrueSkate)
+        val kept = DEMO.filter { TrueSkateGate.accepts(it, YouTubeBlacklist.DEFAULT_TAGS) }
         return YouTubeSearchPage(
             clips = kept,
             audit = YouTubeFetchAudit(
