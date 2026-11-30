@@ -13,13 +13,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.analogy.clipdeck.sdk.android.trueskate.TrueSkateThumbnailCache
+import com.analogy.clipdeck.sdk.android.youtube.YouTubeThumbnailCache
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ClipPickerSheet(
     viewModel: ClipDeckViewModel,
-    thumbnails: TrueSkateThumbnailCache,
+    thumbnails: YouTubeThumbnailCache,
 ) {
     val target by viewModel.pickerTarget.collectAsStateWithLifecycle()
     if (target == null) return
@@ -27,15 +27,15 @@ fun ClipPickerSheet(
 
     ModalBottomSheet(onDismissRequest = { viewModel.dismissPicker() }) {
         Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-            Text("Attach a True Skate clip")
+            Text("Attach a True Skate YouTube clip")
             LazyColumn {
-                items(clips, key = { it.id }) { clip ->
-                    TrueSkateClipCard(
+                items(clips, key = { it.videoId + it.title }) { clip ->
+                    YouTubeClipCard(
                         clip = clip,
                         thumbnails = thumbnails,
                         compact = true,
                         onPlay = { viewModel.attachClip(clip) },
-                        onFavorite = { viewModel.toggleFavorite(clip.id) },
+                        onFavorite = { viewModel.toggleFavorite(clip.videoId) },
                     )
                 }
             }

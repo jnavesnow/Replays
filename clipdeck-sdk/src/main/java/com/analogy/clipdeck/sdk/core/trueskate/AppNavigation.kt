@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 enum class AppTab(val label: String, val icon: String) {
     HOME("Home", "⌂"),
     CHAT("Chat", "◍"),
+    FAVORITES("Favorites", "★"),
     MESSAGES("Messages", "✉"),
     SETTINGS("Settings", "⚙"),
 }

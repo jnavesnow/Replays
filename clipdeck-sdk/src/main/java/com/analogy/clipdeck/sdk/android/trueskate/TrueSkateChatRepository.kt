@@ -2,7 +2,7 @@ package com.analogy.clipdeck.sdk.android.trueskate
 
 import com.analogy.clipdeck.sdk.core.trueskate.CrewMessage
 import com.analogy.clipdeck.sdk.core.trueskate.DirectThread
-import com.analogy.clipdeck.sdk.core.trueskate.TrueSkateClip
+import com.analogy.clipdeck.sdk.core.youtube.YouTubeClip
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class TrueSkateChatRepository {
     private val _chat = MutableStateFlow(
         listOf(
-            CrewMessage("crew-1", "SkateBro", "Who landed the mega ramp line last night?", null, 1_735_700_000_000L),
+            CrewMessage("crew-1", "SkateBro", "Who landed the Berrics line in realistic mode?", null, 1_735_700_000_000L),
             CrewMessage("crew-2", "LineHunter", "Here is the clip, check the 0.5x flip.", null, 1_735_700_060_000L),
             CrewMessage("crew-3", "GrindGuru", "That grind was clean. Slow-mo and learn it!", null, 1_735_700_120_000L),
         ),
@@ -41,7 +41,7 @@ class TrueSkateChatRepository {
     )
     val threads: StateFlow<List<DirectThread>> = _threads.asStateFlow()
 
-    fun bindClips(clips: List<TrueSkateClip>) {
+    fun bindClips(clips: List<YouTubeClip>) {
         if (clips.isEmpty()) return
         _chat.value = _chat.value.map { message ->
             if (message.id == "crew-2") message.copy(clip = clips.firstOrNull()) else message
@@ -55,7 +55,7 @@ class TrueSkateChatRepository {
         }
     }
 
-    fun sendChat(text: String, clip: TrueSkateClip?) {
+    fun sendChat(text: String, clip: YouTubeClip?) {
         if (text.isBlank() && clip == null) return
         _chat.value = _chat.value + CrewMessage(
             id = "crew-${System.currentTimeMillis()}",
@@ -66,7 +66,7 @@ class TrueSkateChatRepository {
         )
     }
 
-    fun sendDirect(threadId: String, text: String, clip: TrueSkateClip?) {
+    fun sendDirect(threadId: String, text: String, clip: YouTubeClip?) {
         if (text.isBlank() && clip == null) return
         _threads.value = _threads.value.map { thread ->
             if (thread.id != threadId) {

@@ -22,13 +22,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.analogy.clipdeck.sdk.android.trueskate.TrueSkateThumbnailCache
+import com.analogy.clipdeck.sdk.android.youtube.YouTubeThumbnailCache
 import com.analogy.clipdeck.sdk.core.trueskate.DirectThread
 
 @Composable
 fun MessagesScreen(
     viewModel: ClipDeckViewModel,
-    thumbnails: TrueSkateThumbnailCache,
+    thumbnails: YouTubeThumbnailCache,
 ) {
     val threads by viewModel.threads.collectAsStateWithLifecycle()
     val pending by viewModel.pendingAttachment.collectAsStateWithLifecycle()
@@ -76,12 +76,12 @@ fun MessagesScreen(
                         Text("${message.author}:", style = MaterialTheme.typography.labelMedium)
                         if (message.text.isNotBlank()) Text(message.text)
                         message.clip?.let { clip ->
-                            TrueSkateClipCard(
+                            YouTubeClipCard(
                                 clip = clip,
                                 thumbnails = thumbnails,
                                 compact = true,
                                 onPlay = { viewModel.openPlayer(clip) },
-                                onFavorite = { viewModel.toggleFavorite(clip.id) },
+                                onFavorite = { viewModel.toggleFavorite(clip.videoId) },
                             )
                         }
                     }
@@ -90,7 +90,7 @@ fun MessagesScreen(
         }
         pending?.let { clip ->
             Row(modifier = Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Attached: ${clip.displayName}", modifier = Modifier.weight(1f))
+                Text("Attached: ${clip.title}", modifier = Modifier.weight(1f))
                 Button(onClick = { viewModel.clearAttachment() }) { Text("Remove") }
             }
         }

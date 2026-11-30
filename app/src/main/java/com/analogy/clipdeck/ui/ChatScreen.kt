@@ -20,13 +20,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.analogy.clipdeck.sdk.android.trueskate.TrueSkateThumbnailCache
+import com.analogy.clipdeck.sdk.android.youtube.YouTubeThumbnailCache
 import com.analogy.clipdeck.sdk.core.trueskate.CrewMessage
 
 @Composable
 fun ChatScreen(
     viewModel: ClipDeckViewModel,
-    thumbnails: TrueSkateThumbnailCache,
+    thumbnails: YouTubeThumbnailCache,
 ) {
     val messages by viewModel.chat.collectAsStateWithLifecycle()
     val pending by viewModel.pendingAttachment.collectAsStateWithLifecycle()
@@ -53,7 +53,7 @@ fun ChatScreen(
                 modifier = Modifier.padding(horizontal = 12.dp),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             ) {
-                Text("Attached: ${clip.displayName}", modifier = Modifier.weight(1f))
+                Text("Attached: ${clip.title}", modifier = Modifier.weight(1f))
                 Button(onClick = { viewModel.clearAttachment() }) { Text("Remove") }
             }
         }
@@ -76,7 +76,7 @@ fun ChatScreen(
 @Composable
 private fun CrewMessageRow(
     message: CrewMessage,
-    thumbnails: TrueSkateThumbnailCache,
+    thumbnails: YouTubeThumbnailCache,
     viewModel: ClipDeckViewModel,
 ) {
     Card(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -86,12 +86,12 @@ private fun CrewMessageRow(
                 Text(message.text, style = MaterialTheme.typography.bodyMedium)
             }
             message.clip?.let { clip ->
-                TrueSkateClipCard(
+                YouTubeClipCard(
                     clip = clip,
                     thumbnails = thumbnails,
                     compact = true,
                     onPlay = { viewModel.openPlayer(clip) },
-                    onFavorite = { viewModel.toggleFavorite(clip.id) },
+                    onFavorite = { viewModel.toggleFavorite(clip.videoId) },
                 )
             }
         }
