@@ -1,0 +1,62 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function validClip() {
+      return request.resource.data.keys().hasAll(['creatorId', 'title', 'videoId', 'categoryId', 'durationSeconds', 'createdAt']) &&
+             request.resource.data.categoryId == '20' &&
+             request.resource.data.durationSeconds is number &&
+             request.resource.data.durationSeconds > 0 &&
+             request.resource.data.durationSeconds <= 180 &&
+             request.resource.data.title is string &&
+             request.resource.data.title.size() <= 120;
+    }
+
+    match /clips/{clipId} {
+      allow read: if true;
+      allow create: if signedIn() && isOwner(request.resource.data.creatorId) && validClip();
+      allow update: if signedIn() && (
+        isOwner(resource.data.creatorId) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likeCount', 'commentCount', 'flagCount', 'hidden']))
+      );
+      allow delete: if signedIn() && isOwner(resource.data.creatorId);
+
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if signedIn() && isOwner(request.resource.data.authorId) &&
+                         request.resource.data.text is string &&
+                         request.resource.data.text.size() > 0 &&
+                         request.resource.data.text.size() <= 500;
+        allow delete: if signedIn() && isOwner(resource.data.authorId);
+      }
+
+      match /flags/{flagId} {
+        allow read: if signedIn();
+        allow create: if signedIn() && isOwner(request.resource.data.reporterId) &&
+                         request.resource.data.reason is string;
+        allow update, delete: if false;
+      }
+    }
+
+    match /users/{uid}/blockedCreators/{creatorId} {
+      allow read, write: if isOwner(uid);
+    }
+
+    match /users/{uid}/terms/{termId} {
+      allow read, write: if isOwner(uid);
+    }
+
+    match /users/{uid}/youtubeLink/{linkId} {
+      allow read, write: if isOwner(uid);
+    }
+  }
+}

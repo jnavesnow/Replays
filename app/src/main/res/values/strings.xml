@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ClipDeck</string>
+    <string name="firebase_app_id">1:000000000000:android:0000000000000000000000</string>
+    <string name="firebase_api_key">AIzaSyPLACEHOLDER_CLIPDECK_OFFLINE_SEED</string>
+    <string name="firebase_project_id">clipdeck-offline-seed</string>
+    <string name="default_web_client_id">000000000000-clipdeck-placeholder.apps.googleusercontent.com</string>
+</resources>
