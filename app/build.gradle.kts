@@ -1,5 +1,6 @@
 plugins {
     id("com.android.application")
+    id("com.google.gms.google-services")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
@@ -15,12 +16,12 @@ val youtubeInnertubeKey = (
     .replace("\"", "\\\"")
 
 android {
-    namespace = "com.analogy.clipdeck"
+    namespace = "com.analogy.trueskatereplays"
     compileSdk = 37
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.analogy.clipdeck"
+        applicationId = "com.analogy.trueskatereplays"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -49,7 +50,11 @@ android {
 }
 
 dependencies {
-    implementation(project(":clipdeck-sdk"))
+    implementation(project(":trueskatereplays-sdk"))
+
+    implementation(platform("com.google.firebase:firebase-bom:34.4.0"))
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
 
     implementation(platform("androidx.compose:compose-bom:2026.02.01"))
     implementation("androidx.activity:activity-compose:1.13.0")

@@ -4,3 +4,9 @@
 build/
 *captures/
 *.iml
+
+**/build/
+*.keystore
+*.jks
+*service-account*.json
+*firebase-adminsdk*.json

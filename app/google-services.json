@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "466165882243",
+    "project_id": "true-skate-cb03e",
+    "storage_bucket": "true-skate-cb03e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:466165882243:android:f8f85a0ca51eddd6512ab6",
+        "android_client_info": {
+          "package_name": "com.analogy.trueskatereplays"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQRrIAxaZ8AhALgYCMAKm3hgR0SE8Ht7U"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

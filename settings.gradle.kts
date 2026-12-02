@@ -14,6 +14,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ClipDeck"
+rootProject.name = "True Skate Replays"
 include(":app")
-include(":clipdeck-sdk")
+include(":trueskatereplays-sdk")
